@@ -40,6 +40,20 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.stage-scroll::-webkit-scrollbar,
+.settings-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.stage-scroll::-webkit-scrollbar-thumb,
+.settings-scroll::-webkit-scrollbar-thumb {
+  background: rgba(131, 137, 158, 0.22);
+  border-radius: 99px;
+}
+
 html, body {
   margin: 0;
   padding: 0;
