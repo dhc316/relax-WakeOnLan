@@ -12,7 +12,7 @@ from .config import Config
 
 def main():
     config = Config.from_env()
-    parser = argparse.ArgumentParser(description="QuickWake LAN server")
+    parser = argparse.ArgumentParser(description="Relax WakeOnLan LAN server")
     parser.add_argument("--host", default=config.host)
     parser.add_argument("--port", type=int, default=config.port)
     parser.add_argument("--data-dir", type=Path, default=config.data_dir)

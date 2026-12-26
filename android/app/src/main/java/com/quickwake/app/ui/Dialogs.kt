@@ -26,6 +26,7 @@ fun ServerEditDialog(
     onTest: (String, String, (Boolean, String) -> Unit) -> Unit,
     onSave: (String?, String, String, String) -> Unit
 ) {
+    val s = LocalStrings.current
     var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
     var url by remember(initial) { mutableStateOf(initial?.baseUrl ?: "") }
     var apiKey by remember(initial) { mutableStateOf(initial?.apiKey ?: "") }
@@ -43,18 +44,18 @@ fun ServerEditDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = if (initial == null) "添加远程服务端" else "编辑服务端",
+                    text = if (initial == null) s.dialogAddServerTitle else s.dialogEditServerTitle,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Ink.Title
                 )
-                DialogInput("名称", name, "例如：家庭电脑 / NAS") { name = it }
-                DialogInput("服务端地址 (FRP / 公网 IP)", url, "http://1.2.3.4:18787", mono = true) { url = it }
+                DialogInput(s.dialogNameLabel, name, s.dialogNamePh) { name = it }
+                DialogInput(s.dialogUrlLabel, url, "http://1.2.3.4:18787", mono = true) { url = it }
                 DialogInput("API Key", apiKey, "qw_...", mono = true) { apiKey = it }
 
                 testStatus?.let { (ok, msg) ->
                     Text(
-                        text = msg,
+                        text = s.tr(msg),
                         fontSize = 12.5.sp,
                         color = if (ok) Ink.Green else Ink.Danger,
                         modifier = Modifier
@@ -81,20 +82,20 @@ fun ServerEditDialog(
                             }
                         }
                     ) {
-                        Text(if (testing) "测试中..." else "测试连接", color = Ink.Blue)
+                        Text(if (testing) s.dialogTestingBtn else s.dialogTestBtn, color = Ink.Blue)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = onDismiss) {
-                            Text("取消", color = Ink.Muted)
+                            Text(s.dialogCancel, color = Ink.Muted)
                         }
                         PrimaryPillButton(
-                            text = "保存",
+                            text = s.dialogSave,
                             enabled = url.isNotBlank() && apiKey.isNotBlank()
                         ) {
                             onSave(
                                 initial?.id,
-                                name.trim().ifBlank { "我的服务端" },
+                                name.trim().ifBlank { s.dialogDefaultServerName },
                                 url.trim(),
                                 apiKey.trim()
                             )
@@ -113,6 +114,7 @@ fun RenameDeviceDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
+    val s = LocalStrings.current
     var text by remember(currentName) { mutableStateOf(currentName) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -124,16 +126,16 @@ fun RenameDeviceDialog(
                 modifier = Modifier.padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text("重命名设备", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink.Title)
-                DialogInput("新名称", text, "输入设备名称") { text = it }
+                Text(s.dialogRenameTitle, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink.Title)
+                DialogInput(s.dialogNewNameLabel, text, s.dialogNewNamePh) { text = it }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) { Text("取消", color = Ink.Muted) }
+                    TextButton(onClick = onDismiss) { Text(s.dialogCancel, color = Ink.Muted) }
                     Spacer(Modifier.width(8.dp))
-                    PrimaryPillButton("确定", enabled = text.isNotBlank()) {
+                    PrimaryPillButton(s.dialogConfirm, enabled = text.isNotBlank()) {
                         onConfirm(text.trim())
                         onDismiss()
                     }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ServerEditorSheet: View {
     @EnvironmentObject var vm: AppViewModel
+    @EnvironmentObject var locale: AppLocale
     @Environment(\.dismiss) private var dismiss
 
     let initial: ServerProfile?
@@ -16,12 +17,12 @@ struct ServerEditorSheet: View {
     var body: some View {
         NavigationView {
             VStack(spacing: 14) {
-                FlatInputField(label: "名称", placeholder: "家庭服务器 / NAS", text: $name)
-                FlatInputField(label: "服务端地址 (FRP / 公网 IP)", placeholder: "http://1.2.3.4:18787", text: $baseUrl, mono: true)
+                FlatInputField(label: locale.text("名称", "Name"), placeholder: locale.text("家庭 NAS / 软路由", "Home NAS / Router"), text: $name)
+                FlatInputField(label: locale.text("服务端地址 (FRP / 公网 IP)", "Server URL (FRP / Public IP)"), placeholder: "http://1.2.3.4:18787", text: $baseUrl, mono: true)
                 FlatInputField(label: "API Key", placeholder: "qw_...", text: $apiKey, mono: true)
 
                 if let msg = testMessage {
-                    Text(msg)
+                    Text(locale.tr(msg))
                         .font(.system(size: 13))
                         .foregroundColor(testOk ? Ink.green : Ink.danger)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -31,7 +32,7 @@ struct ServerEditorSheet: View {
                 }
 
                 HStack {
-                    Button(testing ? "测试中..." : "测试连接") {
+                    Button(testing ? locale.text("测试中...", "Testing...") : locale.text("测试连接", "Test Connection")) {
                         testing = true
                         vm.testServer(baseUrl: baseUrl, apiKey: apiKey) { ok, msg in
                             testing = false
@@ -43,10 +44,10 @@ struct ServerEditorSheet: View {
 
                     Spacer()
 
-                    Button("保存") {
+                    Button(locale.text("保存", "Save")) {
                         vm.upsertServer(
                             id: initial?.id,
-                            name: name.isEmpty ? "我的服务端" : name,
+                            name: name.isEmpty ? locale.text("我的服务端", "My Server") : name,
                             baseUrl: baseUrl,
                             apiKey: apiKey
                         )
@@ -63,11 +64,11 @@ struct ServerEditorSheet: View {
                 Spacer()
             }
             .padding(20)
-            .navigationTitle(initial == nil ? "添加服务端" : "编辑服务端")
+            .navigationTitle(initial == nil ? locale.text("添加服务端", "Add Server") : locale.text("编辑服务端", "Edit Server"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button(locale.text("关闭", "Close")) { dismiss() }
                 }
             }
         }

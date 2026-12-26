@@ -28,6 +28,8 @@ import com.quickwake.app.core.*
 @Composable
 fun SettingsScreen(
     state: AppUiState,
+    language: AppLanguage,
+    onLanguageChange: (AppLanguage) -> Unit,
     onBack: () -> Unit,
     onAddServer: () -> Unit,
     onEditServer: (ServerProfile) -> Unit,
@@ -35,6 +37,7 @@ fun SettingsScreen(
     onDeleteServer: (String) -> Unit,
     onSaveDirectSettings: (String, Int, Int) -> Unit
 ) {
+    val s = LocalStrings.current
     var broadcast by remember(state.directSettings) { mutableStateOf(state.directSettings.defaultBroadcast) }
     var portText by remember(state.directSettings) { mutableStateOf(state.directSettings.defaultPort.toString()) }
     var repeatText by remember(state.directSettings) { mutableStateOf(state.directSettings.repeatCount.toString()) }
@@ -46,16 +49,15 @@ fun SettingsScreen(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
     ) {
-        // Header (Matches Screenshot 3: circular back button + "设置")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CircleAction(icon = "back", description = "返回", onClick = onBack)
+            CircleAction(icon = "back", description = s.backDesc, onClick = onBack)
             Spacer(Modifier.width(16.dp))
-            BrandTitle("设置")
+            BrandTitle(s.settingsTitle)
         }
 
         Column(
@@ -64,11 +66,41 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // Section 1: Remote Servers (Matches "翻译模型" Card in Screenshot 3)
+            // Language Switcher
             Column {
-                Text("远程服务端", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
+                Text(s.langSectionTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
                 Spacer(Modifier.height(4.dp))
-                Text("连接你通过 FRP 或公网 IP 开放的轻醒服务端", fontSize = 12.5.sp, color = Ink.Muted)
+                Text(s.langSectionSub, fontSize = 12.5.sp, color = Ink.Muted)
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Ink.Card,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .softShadow(22.dp, 0.09f, 7.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LangPill(s.langAuto, language == AppLanguage.AUTO, Modifier.weight(1f)) {
+                            onLanguageChange(AppLanguage.AUTO)
+                        }
+                        LangPill(s.langZh, language == AppLanguage.ZH, Modifier.weight(1f)) {
+                            onLanguageChange(AppLanguage.ZH)
+                        }
+                        LangPill(s.langEn, language == AppLanguage.EN, Modifier.weight(1f)) {
+                            onLanguageChange(AppLanguage.EN)
+                        }
+                    }
+                }
+            }
+
+            // Remote Servers
+            Column {
+                Text(s.remoteSectionTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
+                Spacer(Modifier.height(4.dp))
+                Text(s.remoteSectionSub, fontSize = 12.5.sp, color = Ink.Muted)
                 Spacer(Modifier.height(12.dp))
 
                 Surface(
@@ -81,7 +113,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         if (state.servers.isEmpty()) {
                             Text(
-                                "尚未添加任何服务端",
+                                s.emptyServers,
                                 fontSize = 13.5.sp,
                                 color = Ink.Muted,
                                 modifier = Modifier.padding(vertical = 20.dp, horizontal = 6.dp)
@@ -120,7 +152,7 @@ fun SettingsScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (isActive) TinyTag("当前", Ink.Green)
+                                            if (isActive) TinyTag(s.activeTag, Ink.Green)
                                         }
                                         Spacer(Modifier.height(2.dp))
                                         Text(
@@ -153,17 +185,17 @@ fun SettingsScreen(
                         ) {
                             Glyph("plus", modifier = Modifier.size(17.dp), tint = Ink.Blue)
                             Spacer(Modifier.width(6.dp))
-                            Text("添加服务端", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.Blue)
+                            Text(s.addServerBtn, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.Blue)
                         }
                     }
                 }
             }
 
-            // Section 2: Direct WoL Defaults
+            // Direct WoL Defaults
             Column {
-                Text("直接 WoL 默认设置", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
+                Text(s.directSectionTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
                 Spacer(Modifier.height(4.dp))
-                Text("本机在局域网 Wi-Fi 下直接发送魔术包的默认参数", fontSize = 12.5.sp, color = Ink.Muted)
+                Text(s.directSectionSub, fontSize = 12.5.sp, color = Ink.Muted)
                 Spacer(Modifier.height(12.dp))
 
                 Surface(
@@ -177,17 +209,17 @@ fun SettingsScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        SettingsFlatInput("默认广播地址", broadcast, "255.255.255.255") { broadcast = it }
+                        SettingsFlatInput(s.labelDefaultBroadcast, broadcast, "255.255.255.255") { broadcast = it }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SettingsFlatInput("UDP 端口", portText, "9", numeric = true, modifier = Modifier.weight(1f)) {
+                            SettingsFlatInput(s.labelUdpPort, portText, "9", numeric = true, modifier = Modifier.weight(1f)) {
                                 portText = it
                             }
-                            SettingsFlatInput("连发包数 (1-10)", repeatText, "3", numeric = true, modifier = Modifier.weight(1f)) {
+                            SettingsFlatInput(s.labelRepeatCount, repeatText, "3", numeric = true, modifier = Modifier.weight(1f)) {
                                 repeatText = it
                             }
                         }
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                            PrimaryPillButton("保存参数") {
+                            PrimaryPillButton(s.saveParamsBtn) {
                                 val p = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 9
                                 val r = repeatText.toIntOrNull()?.coerceIn(1, 10) ?: 3
                                 onSaveDirectSettings(broadcast.ifBlank { "255.255.255.255" }, p, r)
@@ -197,16 +229,31 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 3: About
+            // About
             Column(Modifier.padding(bottom = 24.dp)) {
-                Text("关于轻醒", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
+                Text(s.aboutTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    "QuickWake v1.0.0 · 支持直接局域网 UDP 魔术包与远程服务端中继唤醒",
-                    fontSize = 12.5.sp,
-                    color = Ink.Muted
-                )
+                Text(s.aboutDesc, fontSize = 12.5.sp, color = Ink.Muted)
             }
+        }
+    }
+}
+
+@Composable
+private fun LangPill(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) Ink.Blue else Ink.Pale,
+        modifier = modifier.height(38.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) Color.White else Ink.Muted
+            )
         }
     }
 }

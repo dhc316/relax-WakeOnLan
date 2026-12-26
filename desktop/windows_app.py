@@ -23,7 +23,7 @@ from server.config import Config, get_lan_ips
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="QuickWake desktop")
+    parser = argparse.ArgumentParser(description="Relax WakeOnLan desktop")
     parser.add_argument("--host", default=os.getenv("WOL_HOST") or "0.0.0.0")
     parser.add_argument("--port", type=int, default=os.getenv("WOL_PORT") or "8787")
     parser.add_argument("--headless", action="store_true")
@@ -67,7 +67,7 @@ def wait_ready(server, thread, url, timeout=10):
             try:
                 with opener.open(url + "/api/health", timeout=min(1, remaining)) as response:
                     health = json.load(response)
-                    if health.get("app") == "QuickWake" and health.get("status") == "ok":
+                    if health.get("app") in ("Relax WakeOnLan", "QuickWake") and health.get("status") == "ok":
                         return
             except (OSError, ValueError):
                 pass
@@ -122,7 +122,7 @@ def main(argv=None):
         else:
             import webview
 
-            webview.create_window("轻醒 QuickWake", bridge.url, width=1080, height=760,
+            webview.create_window("轻醒 · Relax WakeOnLan", bridge.url, width=1080, height=760,
                                   min_size=(420, 660), js_api=bridge)
             webview.start()
 

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#E4ECFC" />
-  <title>轻醒 QuickWake · 远程唤醒</title>
+  <title>轻醒 · Relax WakeOnLan</title>
   <link rel="icon" type="image/svg+xml" href="/assets/brand.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -16,34 +16,34 @@
     <div id="drawer-scrim" class="drawer-scrim" hidden></div>
 
     <!-- Left Navigation Drawer (Fixed sidebar on Desktop, Slide-in sheet on Mobile) -->
-    <aside id="side-drawer" class="side-drawer" aria-label="设备与历史导航">
+    <aside id="side-drawer" class="side-drawer" aria-label="Device navigation">
       <div class="drawer-header">
         <div class="brand-lockup">
-          <img src="/assets/brand.svg" alt="轻醒" class="brand-icon" />
+          <img src="/assets/brand.svg" alt="Relax WakeOnLan" class="brand-icon" />
           <div class="brand-text">
-            <span class="brand-title">轻醒</span>
-            <span class="brand-badge">QuickWake</span>
+            <span class="brand-title" data-i18n="brandTitle">轻醒</span>
+            <span class="brand-badge" data-i18n="brandBadge">Relax WakeOnLan</span>
           </div>
         </div>
-        <button id="btn-close-drawer" class="circle-action mobile-only" type="button" aria-label="关闭侧边栏">
+        <button id="btn-close-drawer" class="circle-action mobile-only" type="button" aria-label="Close">
           <svg viewBox="0 0 24 24" class="glyph"><path d="M6 6L18 18M18 6L6 18"/></svg>
         </button>
       </div>
 
       <button id="btn-new-device" class="pill-primary-full" type="button">
         <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M12 5V19M5 12H19"/></svg>
-        <span>新建设备</span>
+        <span data-i18n="newDevice">新建设备</span>
       </button>
 
       <div class="search-field">
         <svg viewBox="0 0 24 24" class="glyph glyph-muted"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
-        <input id="drawer-search" type="search" placeholder="搜索设备、MAC 或历史" autocomplete="off" />
+        <input id="drawer-search" type="search" data-i18n-placeholder="searchPlaceholder" placeholder="搜索设备、MAC 或历史" autocomplete="off" />
       </div>
 
-      <div class="drawer-tabs" role="tablist" aria-label="列表切换">
-        <button class="drawer-tab is-active" type="button" role="tab" data-tab="saved" aria-selected="true">已保存</button>
-        <button class="drawer-tab" type="button" role="tab" data-tab="lan" aria-selected="false">局域网在线</button>
-        <button class="drawer-tab" type="button" role="tab" data-tab="history" aria-selected="false">历史记录</button>
+      <div class="drawer-tabs" role="tablist">
+        <button class="drawer-tab is-active" type="button" role="tab" data-tab="saved" data-i18n="tabSaved" aria-selected="true">已保存</button>
+        <button class="drawer-tab" type="button" role="tab" data-tab="lan" data-i18n="tabLan" aria-selected="false">局域网在线</button>
+        <button class="drawer-tab" type="button" role="tab" data-tab="history" data-i18n="tabHistory" aria-selected="false">历史记录</button>
       </div>
 
       <div id="drawer-list-toolbar" class="drawer-list-toolbar">
@@ -57,11 +57,11 @@
         <div class="status-meta">
           <span id="footer-status-dot" class="status-dot is-online"></span>
           <div class="status-copy">
-            <div id="footer-status-title" class="status-title">连接本机服务端</div>
-            <div id="footer-status-sub" class="status-sub">设备与记录已同步</div>
+            <div id="footer-status-title" class="status-title">本机服务端运行中</div>
+            <div id="footer-status-sub" class="status-sub">已就绪，支持 FRP 映射</div>
           </div>
         </div>
-        <button id="btn-open-settings" class="circle-action" type="button" aria-label="打开设置">
+        <button id="btn-open-settings" class="circle-action" type="button" aria-label="Settings">
           <svg viewBox="0 0 24 24" class="glyph"><path d="M12 3L15 5H19L21 9L19 12L21 15L19 19H15L12 21L9 19H5L3 15L5 12L3 9L5 5H9L12 3Z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
       </div>
@@ -72,21 +72,22 @@
       <!-- Top Bar -->
       <header class="top-bar">
         <div class="top-brand">
-          <img src="/assets/brand.svg" alt="轻醒" class="brand-icon mobile-only" />
+          <img src="/assets/brand.svg" alt="Relax WakeOnLan" class="brand-icon mobile-only" />
           <div>
-            <h1 class="top-title">轻醒</h1>
-            <p id="top-subtitle" class="top-subtitle">本机服务端 · 准备就绪</p>
+            <h1 class="top-title" data-i18n="brandTitle">轻醒</h1>
+            <p id="top-subtitle" class="top-subtitle">Relax WakeOnLan</p>
           </div>
         </div>
         <div class="top-actions">
-          <button id="btn-quick-scan" class="pill-soft desktop-only" type="button" title="扫描局域网在线设备">
+          <button id="btn-toggle-lang" class="pill-soft lang-pill" type="button" aria-label="Switch language">EN</button>
+          <button id="btn-quick-scan" class="pill-soft desktop-only" type="button">
             <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M19 7C15 1 4 3 4 12C4 21 17 25 21 14M19 3V8H14"/></svg>
-            <span>扫描内网</span>
+            <span data-i18n="scanLanBtn">扫描内网</span>
           </button>
-          <button id="btn-desktop-settings" class="circle-action desktop-only" type="button" aria-label="设置">
+          <button id="btn-desktop-settings" class="circle-action desktop-only" type="button" aria-label="Settings">
             <svg viewBox="0 0 24 24" class="glyph"><path d="M12 3L15 5H19L21 9L19 12L21 15L19 19H15L12 21L9 19H5L3 15L5 12L3 9L5 5H9L12 3Z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
-          <button id="btn-open-drawer" class="circle-action mobile-only" type="button" aria-label="打开菜单">
+          <button id="btn-open-drawer" class="circle-action mobile-only" type="button" aria-label="Menu">
             <svg viewBox="0 0 24 24" class="glyph"><path d="M5 6H19M5 12H19M5 18H15"/></svg>
           </button>
         </div>
@@ -94,16 +95,16 @@
 
       <!-- Scrollable Hero + Target Card -->
       <div class="stage-scroll">
-        <!-- Hero Power Section (Upper-center large circular power button) -->
-        <section class="hero-section" aria-label="一键唤醒">
+        <!-- Hero Power Section -->
+        <section class="hero-section">
           <div class="hero-target-chip" id="hero-target-chip">
             <span class="dot-indicator" id="hero-mode-dot"></span>
             <span id="hero-target-label">未命名设备</span>
           </div>
 
-          <div class="power-orbit">
+          <div class="power-orbit" id="power-orbit">
             <div class="power-ring" id="power-ring"></div>
-            <button id="btn-wake-hero" class="power-button" type="button" aria-label="发送唤醒信号">
+            <button id="btn-wake-hero" class="power-button" type="button" aria-label="Wake">
               <span class="power-button-inner">
                 <svg viewBox="0 0 24 24" class="power-glyph" aria-hidden="true">
                   <path d="M12 3.5V12"/>
@@ -117,11 +118,11 @@
           <p id="hero-status-text" class="hero-status">点击发送魔术包唤醒目标主机</p>
 
           <!-- Quick Saved Devices Strip -->
-          <div id="quick-devices-strip" class="quick-strip" aria-label="快捷设备切换"></div>
+          <div id="quick-devices-strip" class="quick-strip"></div>
         </section>
 
-        <!-- Target Configuration Card (Below Hero Button) -->
-        <section class="config-card" aria-label="目标设备设置">
+        <!-- Target Configuration Card -->
+        <section class="config-card">
           <div class="card-head">
             <div class="card-head-left">
               <span class="card-dot"></span>
@@ -130,12 +131,12 @@
                 class="card-title-input"
                 type="text"
                 maxlength="40"
+                data-i18n-placeholder="namePlaceholder"
                 placeholder="输入设备名称（可随时重命名）"
-                aria-label="设备名称"
               />
             </div>
             <div class="card-head-actions">
-              <button id="btn-edit-name-focus" class="icon-subtle" type="button" title="重命名设备" aria-label="重命名设备">
+              <button id="btn-edit-name-focus" class="icon-subtle" type="button" aria-label="Rename">
                 <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M14 5L18 9M5 15L16 4Q17 3 18 4L20 6Q21 7 20 8L9 19L4 20Z"/></svg>
               </button>
               <span id="device-counter" class="counter-badge">新建</span>
@@ -144,7 +145,7 @@
 
           <div class="form-grid">
             <label class="field-group field-mac">
-              <span class="field-label">MAC 地址</span>
+              <span class="field-label" data-i18n="labelMac">MAC 地址</span>
               <input
                 id="input-mac"
                 class="field-input mono"
@@ -157,19 +158,20 @@
             </label>
 
             <label class="field-group field-ip">
-              <span class="field-label">目标 IP / 广播地址</span>
+              <span class="field-label" data-i18n="labelIp">目标 IP / 广播地址</span>
               <input
                 id="input-ip"
                 class="field-input mono"
                 type="text"
                 autocomplete="off"
                 spellcheck="false"
+                data-i18n-placeholder="ipPlaceholder"
                 placeholder="192.168.1.255（留空自动广播）"
               />
             </label>
 
             <label class="field-group field-port">
-              <span class="field-label">UDP 端口</span>
+              <span class="field-label" data-i18n="labelPort">UDP 端口</span>
               <input
                 id="input-port"
                 class="field-input mono"
@@ -189,10 +191,10 @@
               </button>
               <button id="btn-pick-lan" class="pill-action" type="button">
                 <svg viewBox="0 0 24 24" class="glyph glyph-sm"><circle cx="12" cy="12" r="9"/><path d="M3 12H21M12 3C7 8 7 16 12 21C17 16 17 8 12 3"/></svg>
-                <span>局域网发现</span>
+                <span data-i18n="btnLanDiscover">局域网发现</span>
               </button>
             </div>
-            <button id="btn-clear-draft" class="circle-mini" type="button" title="清空当前表单" aria-label="清空表单">
+            <button id="btn-clear-draft" class="circle-mini" type="button" aria-label="Clear">
               <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M12 5V19M5 12H19"/></svg>
             </button>
           </div>
@@ -201,14 +203,14 @@
 
       <!-- Bottom Mode Switcher -->
       <footer class="bottom-dock">
-        <div class="mode-switcher" role="tablist" aria-label="唤醒模式切换">
+        <div class="mode-switcher" role="tablist">
           <button id="mode-btn-local" class="mode-option is-active" type="button" role="tab" aria-selected="true">
             <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M12 3V12M7.2 6.8C4.7 8.8 3.9 12.2 5.2 15.1C6.5 18.1 9.6 19.9 12.9 19.5C16.4 19 19 16 19 12.5"/></svg>
-            <span>本机内网唤醒</span>
+            <span data-i18n="modeLocal">本机内网唤醒</span>
           </button>
           <button id="mode-btn-remote" class="mode-option" type="button" role="tab" aria-selected="false">
             <svg viewBox="0 0 24 24" class="glyph glyph-sm"><circle cx="12" cy="12" r="9"/><path d="M3 12H21M12 3C7 8 7 16 12 21C17 16 17 8 12 3"/></svg>
-            <span>连接远程服务端</span>
+            <span data-i18n="modeRemote">连接远程服务端</span>
           </button>
         </div>
 
@@ -221,21 +223,33 @@
     </main>
   </div>
 
-  <!-- Settings Full-Page Overlay (Matches Screenshot 3) -->
+  <!-- Settings Full-Page Overlay -->
   <div id="settings-overlay" class="page-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="settings-container">
       <header class="settings-header">
-        <button id="btn-close-settings" class="circle-action" type="button" aria-label="返回">
+        <button id="btn-close-settings" class="circle-action" type="button" aria-label="Back">
           <svg viewBox="0 0 24 24" class="glyph"><path d="M19 12H5M11 6L5 12L11 18"/></svg>
         </button>
-        <h2 id="settings-title" class="settings-title">设置</h2>
+        <h2 id="settings-title" class="settings-title" data-i18n="settingsTitle">设置</h2>
       </header>
 
       <div class="settings-scroll">
-        <!-- Section 1: Current Server Access & Auth (For FRP / Mobile Client) -->
+        <!-- Language Section -->
         <section class="settings-group">
-          <h3 class="settings-group-title">当前服务端与外网接入</h3>
-          <p class="settings-group-sub">手机客户端连接此服务端（局域网或 FRP）时使用下方地址与密钥</p>
+          <h3 class="settings-group-title" data-i18n="langGroupTitle">界面语言 / Language</h3>
+          <p class="settings-group-sub" data-i18n="langGroupSub">即时切换中文与英文界面</p>
+          <div class="settings-card settings-form-card">
+            <div class="segmented-mini" style="margin-bottom:0;">
+              <button id="lang-btn-zh" class="seg-mini-btn is-active" type="button" data-i18n="langZh">简体中文</button>
+              <button id="lang-btn-en" class="seg-mini-btn" type="button" data-i18n="langEn">English</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 1: Current Server Access & Auth -->
+        <section class="settings-group">
+          <h3 class="settings-group-title" data-i18n="serverGroupTitle">当前服务端与外网接入</h3>
+          <p class="settings-group-sub" data-i18n="serverGroupSub">手机客户端连接此服务端（局域网或 FRP）时使用下方地址与密钥</p>
 
           <div class="settings-card">
             <div class="settings-row">
@@ -246,7 +260,7 @@
                 <div class="row-title" id="info-hostname">加载中...</div>
                 <div class="row-desc mono" id="info-lan-urls">--</div>
               </div>
-              <button id="btn-copy-url" class="tag-btn" type="button">复制地址</button>
+              <button id="btn-copy-url" class="tag-btn" type="button" data-i18n="copyUrl">复制地址</button>
             </div>
 
             <div class="settings-divider"></div>
@@ -256,61 +270,61 @@
                 <svg viewBox="0 0 24 24" class="glyph glyph-accent"><path d="M12 3Q12.7 10.6 20 12Q12.7 13.4 12 21Q11.3 13.4 4 12Q11.3 10.6 12 3Z"/></svg>
               </div>
               <div class="row-body">
-                <div class="row-title">API 鉴权密钥（API Key）</div>
+                <div class="row-title" data-i18n="apiKeyTitle">API 鉴权密钥（API Key）</div>
                 <div class="row-desc mono" id="info-api-key">••••••••••••••••</div>
               </div>
               <div class="row-actions">
                 <button id="btn-toggle-key" class="tag-btn" type="button">显示</button>
-                <button id="btn-copy-key" class="tag-btn is-accent" type="button">复制</button>
+                <button id="btn-copy-key" class="tag-btn is-accent" type="button" data-i18n="copyBtn">复制</button>
               </div>
             </div>
 
             <div class="settings-divider"></div>
 
             <div class="settings-row-actions">
-              <button id="btn-rotate-key" class="text-link-btn" type="button">重置 API Key</button>
-              <button id="btn-open-password-modal" class="text-link-btn" type="button">修改登录密码</button>
-              <button id="btn-logout" class="text-link-btn is-danger" type="button">退出登录</button>
+              <button id="btn-rotate-key" class="text-link-btn" type="button" data-i18n="rotateKeyBtn">重置 API Key</button>
+              <button id="btn-open-password-modal" class="text-link-btn" type="button" data-i18n="changePwBtn">修改登录密码</button>
+              <button id="btn-logout" class="text-link-btn is-danger" type="button" data-i18n="logoutBtn">退出登录</button>
             </div>
           </div>
         </section>
 
         <!-- Section 2: Remote Relay Servers -->
         <section class="settings-group">
-          <h3 class="settings-group-title">远程服务端列表</h3>
-          <p class="settings-group-sub">添加家中 / 办公室通过 FRP 或公网 IP 暴露的轻醒服务端</p>
+          <h3 class="settings-group-title" data-i18n="remoteGroupTitle">远程服务端列表</h3>
+          <p class="settings-group-sub" data-i18n="remoteGroupSub">添加家中 / 办公室通过 FRP 或公网 IP 暴露的 Relax WakeOnLan 服务端</p>
 
           <div class="settings-card">
             <div id="settings-servers-list" class="settings-list"></div>
             <button id="btn-add-server" class="card-add-row" type="button">
               <svg viewBox="0 0 24 24" class="glyph glyph-sm glyph-accent"><path d="M12 5V19M5 12H19"/></svg>
-              <span>添加远程服务端</span>
+              <span data-i18n="addRemoteServer">添加远程服务端</span>
             </button>
           </div>
         </section>
 
         <!-- Section 3: Default WoL Settings -->
         <section class="settings-group">
-          <h3 class="settings-group-title">默认唤醒参数</h3>
-          <p class="settings-group-sub">发包广播地址、默认端口与重复次数（提升跨交换机唤醒成功率）</p>
+          <h3 class="settings-group-title" data-i18n="wolGroupTitle">默认唤醒参数</h3>
+          <p class="settings-group-sub" data-i18n="wolGroupSub">发包广播地址、默认端口与重复次数（提升跨交换机唤醒成功率）</p>
 
           <div class="settings-card settings-form-card">
             <div class="settings-inline-grid">
               <label class="field-group">
-                <span class="field-label">默认广播地址</span>
+                <span class="field-label" data-i18n="defaultBroadcast">默认广播地址</span>
                 <input id="setting-broadcast" class="field-input mono" type="text" placeholder="255.255.255.255" />
               </label>
               <label class="field-group">
-                <span class="field-label">默认 UDP 端口</span>
+                <span class="field-label" data-i18n="defaultPort">默认 UDP 端口</span>
                 <input id="setting-port" class="field-input mono" type="number" min="1" max="65535" value="9" />
               </label>
               <label class="field-group">
-                <span class="field-label">连发次数</span>
+                <span class="field-label" data-i18n="repeatCount">连发次数</span>
                 <input id="setting-repeat" class="field-input mono" type="number" min="1" max="10" value="3" />
               </label>
             </div>
             <div class="settings-save-row">
-              <button id="btn-save-settings" class="pill-primary" type="button">保存参数</button>
+              <button id="btn-save-settings" class="pill-primary" type="button" data-i18n="saveParams">保存参数</button>
             </div>
           </div>
         </section>
@@ -318,29 +332,29 @@
     </div>
   </div>
 
-  <!-- Auth Modal (Setup / Login) -->
+  <!-- Auth Modal -->
   <div id="auth-overlay" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
     <div class="modal-card auth-card">
       <div class="auth-brand">
-        <img src="/assets/brand.svg" alt="轻醒" class="brand-icon-lg" />
-        <h2 id="auth-modal-title" class="modal-title">欢迎使用轻醒</h2>
-        <p id="auth-modal-sub" class="modal-sub">请先验证身份以保护你的内网唤醒服务</p>
+        <img src="/assets/brand.svg" alt="Relax WakeOnLan" class="brand-icon-lg" />
+        <h2 id="auth-modal-title" class="modal-title">Relax WakeOnLan</h2>
+        <p id="auth-modal-sub" class="modal-sub"></p>
       </div>
 
       <div id="auth-mode-tabs" class="segmented-mini" hidden>
-        <button id="auth-tab-password" class="seg-mini-btn is-active" type="button">管理员密码</button>
-        <button id="auth-tab-apikey" class="seg-mini-btn" type="button">API Key</button>
+        <button id="auth-tab-password" class="seg-mini-btn is-active" type="button" data-i18n="authTabPw">管理员密码</button>
+        <button id="auth-tab-apikey" class="seg-mini-btn" type="button" data-i18n="authTabKey">API Key</button>
       </div>
 
       <form id="auth-form" class="modal-form">
         <label class="field-group" id="auth-password-wrap">
-          <span class="field-label" id="auth-password-label">管理员密码</span>
-          <input id="auth-password-input" class="field-input" type="password" placeholder="至少 4 位字符" autocomplete="current-password" />
+          <span class="field-label" id="auth-password-label" data-i18n="authPwLabel">管理员密码</span>
+          <input id="auth-password-input" class="field-input" type="password" data-i18n-placeholder="authPwPlaceholder" placeholder="至少 4 位字符" autocomplete="current-password" />
         </label>
 
         <label class="field-group" id="auth-confirm-wrap" hidden>
-          <span class="field-label">确认密码</span>
-          <input id="auth-confirm-input" class="field-input" type="password" placeholder="再次输入密码" autocomplete="new-password" />
+          <span class="field-label" data-i18n="authConfirmLabel">确认密码</span>
+          <input id="auth-confirm-input" class="field-input" type="password" data-i18n-placeholder="authConfirmPlaceholder" placeholder="再次输入密码" autocomplete="new-password" />
         </label>
 
         <label class="field-group" id="auth-apikey-wrap" hidden>
@@ -350,7 +364,7 @@
 
         <p id="auth-error-msg" class="error-banner" hidden></p>
 
-        <button id="auth-submit-btn" class="pill-primary-full" type="submit">进入轻醒</button>
+        <button id="auth-submit-btn" class="pill-primary-full" type="submit">登录</button>
       </form>
     </div>
   </div>
@@ -359,20 +373,20 @@
   <div id="server-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="server-modal-title">
     <div class="modal-card">
       <div class="modal-head">
-        <h3 id="server-modal-title" class="modal-title">添加远程服务端</h3>
-        <button id="btn-close-server-modal" class="circle-mini" type="button" aria-label="关闭">
+        <h3 id="server-modal-title" class="modal-title" data-i18n="modalServerTitle">添加远程服务端</h3>
+        <button id="btn-close-server-modal" class="circle-mini" type="button" aria-label="Close">
           <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M6 6L18 18M18 6L6 18"/></svg>
         </button>
       </div>
       <form id="server-form" class="modal-form">
         <input id="server-edit-id" type="hidden" />
         <label class="field-group">
-          <span class="field-label">名称</span>
-          <input id="server-name-input" class="field-input" type="text" placeholder="例如：家庭 NAS / 办公室" required />
+          <span class="field-label" data-i18n="modalServerName">名称</span>
+          <input id="server-name-input" class="field-input" type="text" data-i18n-placeholder="modalServerNamePh" placeholder="例如：家庭 NAS / 软路由" required />
         </label>
         <label class="field-group">
-          <span class="field-label">服务地址（支持 FRP / 公网 IP / HTTPS）</span>
-          <input id="server-url-input" class="field-input mono" type="url" placeholder="https://wol.example.com 或 http://1.2.3.4:18787" required />
+          <span class="field-label" data-i18n="modalServerUrl">服务地址（支持 FRP / 公网 IP / HTTPS）</span>
+          <input id="server-url-input" class="field-input mono" type="url" data-i18n-placeholder="modalServerUrlPh" placeholder="https://wol.example.com 或 http://1.2.3.4:18787" required />
         </label>
         <label class="field-group">
           <span class="field-label">API Key</span>
@@ -380,8 +394,8 @@
         </label>
         <p id="server-test-result" class="test-result" hidden></p>
         <div class="modal-actions">
-          <button id="btn-test-server" class="pill-action" type="button">测试连接</button>
-          <button class="pill-primary" type="submit">保存服务端</button>
+          <button id="btn-test-server" class="pill-action" type="button" data-i18n="modalTestBtn">测试连接</button>
+          <button class="pill-primary" type="submit" data-i18n="modalSaveServer">保存服务端</button>
         </div>
       </form>
     </div>
@@ -391,22 +405,22 @@
   <div id="password-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="password-modal-title">
     <div class="modal-card">
       <div class="modal-head">
-        <h3 id="password-modal-title" class="modal-title">修改管理员密码</h3>
-        <button id="btn-close-password-modal" class="circle-mini" type="button" aria-label="关闭">
+        <h3 id="password-modal-title" class="modal-title" data-i18n="modalPwTitle">修改管理员密码</h3>
+        <button id="btn-close-password-modal" class="circle-mini" type="button" aria-label="Close">
           <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M6 6L18 18M18 6L6 18"/></svg>
         </button>
       </div>
       <form id="password-form" class="modal-form">
         <label class="field-group">
-          <span class="field-label">当前密码</span>
+          <span class="field-label" data-i18n="modalPwCurrent">当前密码</span>
           <input id="pw-current" class="field-input" type="password" required />
         </label>
         <label class="field-group">
-          <span class="field-label">新密码（至少 4 位）</span>
+          <span class="field-label" data-i18n="modalPwNew">新密码（至少 4 位）</span>
           <input id="pw-new" class="field-input" type="password" required />
         </label>
         <div class="modal-actions">
-          <button class="pill-primary-full" type="submit">确认修改</button>
+          <button class="pill-primary-full" type="submit" data-i18n="modalPwSubmit">确认修改</button>
         </div>
       </form>
     </div>
@@ -415,6 +429,8 @@
   <!-- Toast Banner -->
   <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
 
+  <!-- Presentation i18n -->
+  <script src="/i18n.js"></script>
   <!-- Core Logic (Implemented by Codex) -->
   <script src="/core/validators.js"></script>
   <script src="/core/api.js"></script>

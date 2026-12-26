@@ -3,11 +3,13 @@ import SwiftUI
 @main
 struct QuickWakeApp: App {
     @StateObject private var vm = AppViewModel()
+    @StateObject private var locale = AppLocale()
 
     var body: some Scene {
         WindowGroup {
             RootContainerView()
                 .environmentObject(vm)
+                .environmentObject(locale)
                 .preferredColorScheme(.light)
         }
     }
@@ -15,6 +17,7 @@ struct QuickWakeApp: App {
 
 struct RootContainerView: View {
     @EnvironmentObject var vm: AppViewModel
+    @EnvironmentObject var locale: AppLocale
     @State private var showDrawer = false
     @State private var showSettings = false
     @State private var showServerEditor = false
@@ -63,7 +66,7 @@ struct RootContainerView: View {
             if let toast = vm.toastMessage {
                 VStack {
                     Spacer()
-                    Text(toast)
+                    Text(locale.tr(toast))
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundColor(.white)
                         .padding(.horizontal, 18)
@@ -79,6 +82,7 @@ struct RootContainerView: View {
         .sheet(isPresented: $showServerEditor) {
             ServerEditorSheet(initial: editingServer)
                 .environmentObject(vm)
+                .environmentObject(locale)
         }
     }
 }

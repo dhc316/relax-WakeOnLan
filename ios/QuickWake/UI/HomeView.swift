@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject var vm: AppViewModel
+    @EnvironmentObject var locale: AppLocale
     let onOpenDrawer: () -> Void
     let onOpenSettings: () -> Void
 
@@ -11,15 +12,19 @@ struct HomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top Bar
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("轻醒")
+                    Text(locale.text("轻醒", "Relax WakeOnLan"))
                         .font(.system(size: 22, weight: .medium))
                         .foregroundColor(Ink.title)
-                    Text(vm.mode == .direct ? "直接 WoL · 局域网广播" : (vm.activeServer.map { "服务端中继 · \($0.name)" } ?? "服务端中继 · 未配置"))
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Ink.muted)
+                    Text(
+                        vm.mode == .direct
+                            ? locale.text("直接 WoL · 局域网广播", "Direct WoL · Local Broadcast")
+                            : (vm.activeServer.map { locale.text("服务端中继 · \($0.name)", "Server Relay · \($0.name)") }
+                                ?? locale.text("服务端中继 · 未配置", "Server Relay · Not configured"))
+                    )
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Ink.muted)
                 }
                 Spacer()
                 CircleActionButton(systemImage: "line.3.horizontal", action: onOpenDrawer)
@@ -30,12 +35,11 @@ struct HomeView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 18) {
-                    // Target Chip
                     HStack(spacing: 8) {
                         Circle()
                             .fill(vm.mode == .server ? Ink.green : Ink.blue)
                             .frame(width: 7, height: 7)
-                        Text(vm.draftName.isEmpty ? (vm.draftMac.isEmpty ? "未命名目标设备" : vm.draftMac) : vm.draftName)
+                        Text(vm.draftName.isEmpty ? (vm.draftMac.isEmpty ? locale.text("未命名目标设备", "Unnamed Target") : vm.draftMac) : vm.draftName)
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(Ink.dark)
                             .lineLimit(1)
@@ -45,7 +49,6 @@ struct HomeView: View {
                     .background(Ink.card.opacity(0.9))
                     .clipShape(Capsule())
 
-                    // Hero Circular Power Button
                     ZStack {
                         Circle()
                             .fill(Ink.card.opacity(0.8))
@@ -68,7 +71,7 @@ struct HomeView: View {
                         .buttonStyle(.plain)
                     }
 
-                    Text(vm.wakeStatusText)
+                    Text(locale.tr(vm.wakeStatusText))
                         .font(.system(size: 13.5))
                         .foregroundColor(statusColor)
 
@@ -92,11 +95,10 @@ struct HomeView: View {
                         }
                     }
 
-                    // Target Config Card
                     VStack(spacing: 12) {
                         HStack(spacing: 10) {
                             Circle().fill(Ink.blue).frame(width: 8, height: 8)
-                            TextField("输入设备名称（可重命名）", text: $vm.draftName)
+                            TextField(locale.text("输入设备名称（可重命名）", "Device name (editable)"), text: $vm.draftName)
                                 .font(.system(size: 15.5, weight: .semibold))
                                 .foregroundColor(Ink.dark)
                             Image(systemName: "pencil")
@@ -105,34 +107,44 @@ struct HomeView: View {
                         }
                         Divider().background(Ink.line)
 
-                        FlatInputField(label: "MAC 地址", placeholder: "AA:BB:CC:DD:EE:FF", text: $vm.draftMac, mono: true)
+                        FlatInputField(label: locale.text("MAC 地址", "MAC Address"), placeholder: "AA:BB:CC:DD:EE:FF", text: $vm.draftMac, mono: true)
 
                         HStack(spacing: 10) {
-                            FlatInputField(label: "目标 IP / 广播地址", placeholder: "255.255.255.255", text: $vm.draftIp, mono: true)
-                            FlatInputField(label: "端口", placeholder: "9", text: $vm.draftPort, mono: true)
+                            FlatInputField(label: locale.text("目标 IP / 广播地址", "Target IP / Broadcast"), placeholder: "255.255.255.255", text: $vm.draftIp, mono: true)
+                            FlatInputField(label: locale.text("端口", "Port"), placeholder: "9", text: $vm.draftPort, mono: true)
                                 .frame(width: 82)
                         }
 
                         HStack {
                             Button(action: { vm.saveCurrentDraft() }) {
-                                Label(vm.selectedDeviceId == nil ? "保存设备" : "更新保存", systemImage: "checkmark")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(Ink.blue)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 9)
-                                    .background(Ink.blue.opacity(0.12))
-                                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                Label(
+                                    vm.selectedDeviceId == nil
+                                        ? locale.text("保存设备", "Save Device")
+                                        : locale.text("更新保存", "Update"),
+                                    systemImage: "checkmark"
+                                )
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(Ink.blue)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(Ink.blue.opacity(0.12))
+                                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                             }
                             .buttonStyle(.plain)
 
                             Button(action: onOpenDrawer) {
-                                Label(vm.mode == .server ? "服务端列表" : "已保存", systemImage: "list.bullet")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundColor(Ink.dark)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 9)
-                                    .background(Ink.pale)
-                                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                Label(
+                                    vm.mode == .server
+                                        ? locale.text("服务端列表", "Server List")
+                                        : locale.text("已保存", "Saved"),
+                                    systemImage: "list.bullet"
+                                )
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(Ink.dark)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(Ink.pale)
+                                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                             }
                             .buttonStyle(.plain)
 
@@ -159,7 +171,6 @@ struct HomeView: View {
                 .padding(.vertical, 12)
             }
 
-            // Bottom Mode Dock
             VStack(spacing: 8) {
                 if vm.mode == .server {
                     Button(action: onOpenSettings) {
@@ -167,9 +178,12 @@ struct HomeView: View {
                             Circle()
                                 .fill(vm.serverConnected ? Ink.green : (vm.activeServer == nil ? Ink.danger : Ink.blue))
                                 .frame(width: 8, height: 8)
-                            Text(vm.activeServer.map { "\($0.name) · 点击配置" } ?? "尚未配置服务端 · 点此添加")
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Ink.dark)
+                            Text(
+                                vm.activeServer.map { locale.text("\($0.name) · 点击配置", "\($0.name) · Tap to switch") }
+                                    ?? locale.text("尚未配置服务端 · 点此添加", "No server configured · Tap to add")
+                            )
+                            .font(.system(size: 12.5))
+                            .foregroundColor(Ink.dark)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
@@ -180,8 +194,8 @@ struct HomeView: View {
                 }
 
                 HStack(spacing: 4) {
-                    modeButton(title: "直接 WoL", icon: "wifi", target: .direct)
-                    modeButton(title: "连接服务端", icon: "globe", target: .server)
+                    modeButton(title: locale.text("直接 WoL", "Direct WoL"), icon: "wifi", target: .direct)
+                    modeButton(title: locale.text("连接服务端", "Server Relay"), icon: "globe", target: .server)
                 }
                 .padding(5)
                 .background(Ink.card.opacity(0.92))
@@ -211,10 +225,10 @@ struct HomeView: View {
 
     private var powerLabel: String {
         switch vm.wakeState {
-        case .idle: return "一键唤醒"
-        case .sending: return "发送中"
-        case .success: return "已发送"
-        case .error: return "重试"
+        case .idle: return locale.text("一键唤醒", "Wake Up")
+        case .sending: return locale.text("发送中", "Sending")
+        case .success: return locale.text("已发送", "Sent")
+        case .error: return locale.text("重试", "Retry")
         }
     }
 

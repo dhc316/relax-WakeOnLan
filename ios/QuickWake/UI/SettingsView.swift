@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var vm: AppViewModel
+    @EnvironmentObject var locale: AppLocale
     let onBack: () -> Void
     let onAddServer: () -> Void
     let onEditServer: (ServerProfile) -> Void
@@ -14,7 +15,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             HStack(spacing: 16) {
                 CircleActionButton(systemImage: "arrow.left", action: onBack)
-                Text("设置")
+                Text(locale.text("设置", "Settings"))
                     .font(.system(size: 22, weight: .medium))
                     .foregroundColor(Ink.title)
                 Spacer()
@@ -25,8 +26,23 @@ struct SettingsView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("远程服务端").font(.system(size: 15, weight: .semibold)).foregroundColor(Ink.dark)
-                        Text("连接通过 FRP 或公网 IP 开放的轻醒服务端").font(.system(size: 12.5)).foregroundColor(Ink.muted)
+                        Text(locale.text("界面语言 / Language", "Language")).font(.system(size: 15, weight: .semibold)).foregroundColor(Ink.dark)
+                        Picker("Language", selection: $locale.language) {
+                            Text(locale.text("跟随系统", "System")).tag(AppLanguage.auto)
+                            Text("中文").tag(AppLanguage.zh)
+                            Text("English").tag(AppLanguage.en)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(12)
+                        .background(Ink.card)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(locale.text("远程服务端", "Remote Servers")).font(.system(size: 15, weight: .semibold)).foregroundColor(Ink.dark)
+                        Text(locale.text("连接通过 FRP 或公网 IP 开放的 Relax WakeOnLan 服务端", "Connect to your Relax WakeOnLan server via FRP or public IP"))
+                            .font(.system(size: 12.5))
+                            .foregroundColor(Ink.muted)
 
                         VStack(spacing: 0) {
                             ForEach(vm.servers) { srv in
@@ -55,7 +71,7 @@ struct SettingsView: View {
                             }
 
                             Button(action: onAddServer) {
-                                Label("添加服务端", systemImage: "plus")
+                                Label(locale.text("添加服务端", "Add Server"), systemImage: "plus")
                                     .font(.system(size: 14.5, weight: .semibold))
                                     .foregroundColor(Ink.blue)
                                     .frame(maxWidth: .infinity)
@@ -69,16 +85,16 @@ struct SettingsView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("直接 WoL 参数").font(.system(size: 15, weight: .semibold)).foregroundColor(Ink.dark)
+                        Text(locale.text("直接 WoL 参数", "Direct WoL Defaults")).font(.system(size: 15, weight: .semibold)).foregroundColor(Ink.dark)
                         VStack(spacing: 12) {
-                            FlatInputField(label: "默认广播地址", placeholder: "255.255.255.255", text: $broadcast, mono: true)
+                            FlatInputField(label: locale.text("默认广播地址", "Default Broadcast"), placeholder: "255.255.255.255", text: $broadcast, mono: true)
                             HStack(spacing: 10) {
-                                FlatInputField(label: "UDP 端口", placeholder: "9", text: $portText, mono: true)
-                                FlatInputField(label: "连发次数", placeholder: "3", text: $repeatText, mono: true)
+                                FlatInputField(label: locale.text("UDP 端口", "UDP Port"), placeholder: "9", text: $portText, mono: true)
+                                FlatInputField(label: locale.text("连发次数", "Repeat"), placeholder: "3", text: $repeatText, mono: true)
                             }
                             HStack {
                                 Spacer()
-                                Button("保存参数") {
+                                Button(locale.text("保存参数", "Save Settings")) {
                                     vm.updateDirectSettings(
                                         broadcast: broadcast.isEmpty ? "255.255.255.255" : broadcast,
                                         port: Int(portText) ?? 9,

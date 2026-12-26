@@ -1,16 +1,18 @@
 /**
- * QuickWake (轻醒) — Pure Presentation & UI Interaction Layer
- * Delegates all business logic, API calls, validation, and state to window.QuickWakeCore
- * (implemented by Codex in web/core/ per CONTRACT.md).
+ * Relax WakeOnLan (轻醒) — Pure Presentation & Bilingual UI Layer
+ * Delegates all business logic, API calls, validation, and state to window.QuickWakeCore.
  */
 (function () {
   "use strict";
 
   const $ = (id) => document.getElementById(id);
+  const i18n = window.RelaxI18n;
+  const t = (key, ...args) => (i18n ? i18n.t(key, ...args) : key);
+  const tr = (text) => (i18n ? i18n.translateDynamic(text) : text);
 
-  let currentTab = "saved"; // "saved" | "lan" | "history"
+  let currentTab = "saved";
   let searchQuery = "";
-  let authLoginMode = "password"; // "password" | "apiKey"
+  let authLoginMode = "password";
   let revealApiKey = false;
   let lastToastId = 0;
   let toastTimer = null;
@@ -32,6 +34,20 @@
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
+  function applyStaticTranslations() {
+    document.title = t("pageTitle");
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      el.placeholder = t(el.dataset.i18nPlaceholder);
+    });
+    const lang = i18n ? i18n.getLang() : "zh";
+    $("btn-toggle-lang").textContent = lang === "zh" ? "EN" : "中文";
+    $("lang-btn-zh").classList.toggle("is-active", lang === "zh");
+    $("lang-btn-en").classList.toggle("is-active", lang === "en");
+  }
+
   function openDrawer() {
     $("side-drawer").classList.add("is-open");
     const scrim = $("drawer-scrim");
@@ -50,7 +66,7 @@
 
   function showLocalToast(text, kind) {
     const el = $("toast");
-    el.textContent = text;
+    el.textContent = tr(text);
     el.className = "toast" + (kind === "success" ? " is-success" : kind === "error" ? " is-error" : "");
     el.hidden = false;
     clearTimeout(toastTimer);
@@ -63,7 +79,7 @@
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
-      showLocalToast(`已复制${label}`, "success");
+      showLocalToast(t("copied", label), "success");
     } catch {
       const ta = document.createElement("textarea");
       ta.value = text;
@@ -71,7 +87,7 @@
       ta.select();
       document.execCommand("copy");
       document.body.removeChild(ta);
-      showLocalToast(`已复制${label}`, "success");
+      showLocalToast(t("copied", label), "success");
     }
   }
 
@@ -89,7 +105,7 @@
     const q = searchQuery.trim().toLowerCase();
 
     if (currentTab === "saved") {
-      sectionLabel.textContent = `已保存设备 (${state.savedDevices.length})`;
+      sectionLabel.textContent = t("savedSection", state.savedDevices.length);
       secondaryBtn.hidden = true;
 
       const items = state.savedDevices.filter((d) => {
@@ -102,7 +118,7 @@
       });
 
       if (!items.length) {
-        listEl.innerHTML = `<div class="empty-state">还没有保存的设备<br/>点击上方「新建设备」或直接填写下方卡片保存</div>`;
+        listEl.innerHTML = `<div class="empty-state">${t("emptySaved")}</div>`;
         return;
       }
 
@@ -112,14 +128,14 @@
           return `
             <div class="drawer-item${selected}" data-action="select-saved" data-id="${escapeHtml(d.id)}">
               <div class="drawer-item-body">
-                <div class="drawer-item-title">${escapeHtml(d.name || "未命名设备")}</div>
-                <div class="drawer-item-sub mono">${escapeHtml(d.mac)} · ${escapeHtml(d.ip || "自动广播")}</div>
+                <div class="drawer-item-title">${escapeHtml(d.name || t("unnamedDevice"))}</div>
+                <div class="drawer-item-sub mono">${escapeHtml(d.mac)} · ${escapeHtml(d.ip || t("autoBroadcast"))}</div>
               </div>
               <div class="drawer-item-actions">
-                <button class="item-icon-btn" type="button" data-action="rename-saved" data-id="${escapeHtml(d.id)}" title="重命名">
+                <button class="item-icon-btn" type="button" data-action="rename-saved" data-id="${escapeHtml(d.id)}" title="${escapeHtml(t("tooltipRename"))}">
                   <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M14 5L18 9M5 15L16 4Q17 3 18 4L20 6Q21 7 20 8L9 19L4 20Z"/></svg>
                 </button>
-                <button class="item-icon-btn is-danger" type="button" data-action="delete-saved" data-id="${escapeHtml(d.id)}" title="删除">
+                <button class="item-icon-btn is-danger" type="button" data-action="delete-saved" data-id="${escapeHtml(d.id)}" title="${escapeHtml(t("tooltipDelete"))}">
                   <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M4 6H20M9 6V3H15V6M6 6L7 21H17L18 6M10 10V17M14 10V17"/></svg>
                 </button>
               </div>
@@ -130,9 +146,9 @@
     }
 
     if (currentTab === "lan") {
-      sectionLabel.textContent = `局域网在线 (${state.lanDevices.length})`;
+      sectionLabel.textContent = t("lanSection", state.lanDevices.length);
       secondaryBtn.hidden = false;
-      secondaryBtn.textContent = state.scanningLan ? "扫描中..." : "刷新扫描";
+      secondaryBtn.textContent = state.scanningLan ? t("scanning") : t("scanRefresh");
       secondaryBtn.disabled = !!state.scanningLan;
 
       const items = state.lanDevices.filter((d) => {
@@ -145,13 +161,11 @@
       });
 
       const warnBanner = state.lanWarning
-        ? `<div class="empty-state" style="padding:10px 12px;text-align:left;font-size:12px;">${escapeHtml(state.lanWarning)}</div>`
+        ? `<div class="empty-state" style="padding:10px 12px;text-align:left;font-size:12px;">${escapeHtml(tr(state.lanWarning))}</div>`
         : "";
 
       if (!items.length) {
-        listEl.innerHTML =
-          warnBanner +
-          `<div class="empty-state">暂未发现局域网设备<br/>点击右上角「刷新扫描」探测内网 ARP 表</div>`;
+        listEl.innerHTML = warnBanner + `<div class="empty-state">${t("emptyLan")}</div>`;
         return;
       }
 
@@ -160,7 +174,7 @@
         items
           .map((d) => {
             const title = d.hostname && d.hostname !== d.ip ? d.hostname : d.ip;
-            const savedBadge = d.saved_device_id ? `<span class="tiny-badge">已保存</span>` : "";
+            const savedBadge = d.saved_device_id ? `<span class="tiny-badge">${escapeHtml(t("badgeSaved"))}</span>` : "";
             return `
               <div class="drawer-item" data-action="select-lan" data-mac="${escapeHtml(d.mac)}" data-ip="${escapeHtml(d.ip)}" data-host="${escapeHtml(title)}">
                 <div class="drawer-item-body">
@@ -172,7 +186,7 @@
                   <div class="drawer-item-sub mono">${escapeHtml(d.ip)} · ${escapeHtml(d.mac)}</div>
                 </div>
                 <div class="drawer-item-actions">
-                  <button class="item-icon-btn" type="button" data-action="wake-lan" data-mac="${escapeHtml(d.mac)}" data-ip="${escapeHtml(d.ip)}" data-host="${escapeHtml(title)}" title="立即唤醒">
+                  <button class="item-icon-btn" type="button" data-action="wake-lan" data-mac="${escapeHtml(d.mac)}" data-ip="${escapeHtml(d.ip)}" data-host="${escapeHtml(title)}" title="${escapeHtml(t("tooltipWakeNow"))}">
                     <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M12 3V12M7.2 6.8C4.7 8.8 3.9 12.2 5.2 15.1C6.5 18.1 9.6 19.9 12.9 19.5C16.4 19 19 16 19 12.5"/></svg>
                   </button>
                 </div>
@@ -182,10 +196,9 @@
       return;
     }
 
-    // History Tab
-    sectionLabel.textContent = `唤醒历史 (${state.history.length})`;
+    sectionLabel.textContent = t("historySection", state.history.length);
     secondaryBtn.hidden = state.history.length === 0;
-    secondaryBtn.textContent = "清空";
+    secondaryBtn.textContent = t("clearBtn");
     secondaryBtn.disabled = false;
 
     const items = state.history.filter((h) => {
@@ -198,25 +211,25 @@
     });
 
     if (!items.length) {
-      listEl.innerHTML = `<div class="empty-state">暂无唤醒历史记录</div>`;
+      listEl.innerHTML = `<div class="empty-state">${t("emptyHistory")}</div>`;
       return;
     }
 
     listEl.innerHTML = items
       .map((h) => {
         const badgeClass = h.success ? "is-ok" : "is-fail";
-        const badgeText = h.success ? "已发送" : "失败";
+        const badgeText = h.success ? t("badgeSent") : t("badgeFailed");
         return `
           <div class="drawer-item" data-action="rewake-history" data-name="${escapeHtml(h.device_name || "")}" data-mac="${escapeHtml(h.mac)}" data-ip="${escapeHtml(h.ip || "")}" data-port="${escapeHtml(h.port || 9)}">
             <div class="drawer-item-body">
               <div class="drawer-item-title">
                 <span>${escapeHtml(h.device_name || h.mac)}</span>
-                <span class="tiny-badge ${badgeClass}">${badgeText}</span>
+                <span class="tiny-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
               </div>
               <div class="drawer-item-sub mono">${escapeHtml(h.mac)} · ${escapeHtml(formatTime(h.timestamp))}</div>
             </div>
             <div class="drawer-item-actions">
-              <button class="item-icon-btn" type="button" data-action="rewake-history" data-name="${escapeHtml(h.device_name || "")}" data-mac="${escapeHtml(h.mac)}" data-ip="${escapeHtml(h.ip || "")}" data-port="${escapeHtml(h.port || 9)}" title="再次唤醒">
+              <button class="item-icon-btn" type="button" data-action="rewake-history" data-name="${escapeHtml(h.device_name || "")}" data-mac="${escapeHtml(h.mac)}" data-ip="${escapeHtml(h.ip || "")}" data-port="${escapeHtml(h.port || 9)}" title="${escapeHtml(t("tooltipRewake"))}">
                 <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M19 7C15 1 4 3 4 12C4 21 17 25 21 14M19 3V8H14"/></svg>
               </button>
             </div>
@@ -243,7 +256,7 @@
   function renderSettingsServers(state) {
     const container = $("settings-servers-list");
     if (!state.servers.length) {
-      container.innerHTML = `<div class="empty-state" style="padding:20px 10px;">尚未添加远程服务端</div>`;
+      container.innerHTML = `<div class="empty-state" style="padding:20px 10px;">${escapeHtml(t("emptyServers"))}</div>`;
       return;
     }
     container.innerHTML = state.servers
@@ -257,12 +270,12 @@
               <svg viewBox="0 0 24 24" class="glyph glyph-accent"><circle cx="12" cy="12" r="9"/><path d="M3 12H21M12 3C7 8 7 16 12 21C17 16 17 8 12 3"/></svg>
             </div>
             <div class="row-body">
-              <div class="row-title">${escapeHtml(s.name)} ${isActive ? '<span class="tiny-badge is-ok">当前</span>' : ""}</div>
+              <div class="row-title">${escapeHtml(s.name)} ${isActive ? `<span class="tiny-badge is-ok">${escapeHtml(t("badgeCurrent"))}</span>` : ""}</div>
               <div class="row-desc mono">${escapeHtml(s.url)}</div>
             </div>
             <div class="row-actions">
-              <button class="tag-btn is-accent" type="button" data-server-use="${escapeHtml(s.id)}">连接</button>
-              <button class="item-icon-btn is-danger" type="button" data-server-del="${escapeHtml(s.id)}" title="删除">
+              <button class="tag-btn is-accent" type="button" data-server-use="${escapeHtml(s.id)}">${escapeHtml(t("connectBtn"))}</button>
+              <button class="item-icon-btn is-danger" type="button" data-server-del="${escapeHtml(s.id)}" title="${escapeHtml(t("tooltipDelete"))}">
                 <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M4 6H20M9 6V3H15V6M6 6L7 21H17L18 6"/></svg>
               </button>
             </div>
@@ -272,23 +285,24 @@
   }
 
   function render(state) {
-    // 1. Auth Overlay
+    applyStaticTranslations();
+
     const authOverlay = $("auth-overlay");
     if (state.ready && !state.authenticated) {
       authOverlay.hidden = false;
       if (state.needsSetup) {
-        $("auth-modal-title").textContent = "首次设置管理员密码";
-        $("auth-modal-sub").textContent = "为外网 / FRP 接入设置访问密码，系统将自动生成 API Key";
+        $("auth-modal-title").textContent = t("authSetupTitle");
+        $("auth-modal-sub").textContent = t("authSetupSub");
         $("auth-mode-tabs").hidden = true;
         $("auth-password-wrap").hidden = false;
         $("auth-confirm-wrap").hidden = false;
         $("auth-apikey-wrap").hidden = true;
-        $("auth-submit-btn").textContent = "完成初始化";
+        $("auth-submit-btn").textContent = t("authSetupSubmit");
       } else {
-        $("auth-modal-title").textContent = "登录轻醒服务端";
+        $("auth-modal-title").textContent = t("authLoginTitle");
         $("auth-modal-sub").textContent = state.health?.hostname
-          ? `服务端：${state.health.hostname}`
-          : "请输入密码或 API Key 进行身份鉴权";
+          ? t("authLoginSubHost", state.health.hostname)
+          : t("authLoginSubDefault");
         $("auth-mode-tabs").hidden = false;
         $("auth-confirm-wrap").hidden = true;
         const useKey = authLoginMode === "apiKey";
@@ -296,67 +310,61 @@
         $("auth-apikey-wrap").hidden = !useKey;
         $("auth-tab-password").classList.toggle("is-active", !useKey);
         $("auth-tab-apikey").classList.toggle("is-active", useKey);
-        $("auth-submit-btn").textContent = "登录";
+        $("auth-submit-btn").textContent = t("authLoginSubmit");
       }
       const errEl = $("auth-error-msg");
       errEl.hidden = !state.authError;
-      errEl.textContent = state.authError || "";
+      errEl.textContent = tr(state.authError || "");
     } else {
       authOverlay.hidden = true;
     }
 
-    // 2. Top subtitle & footer status
     const activeRemote = state.servers.find((s) => s.id === state.activeServerId) || state.servers[0];
     if (state.mode === "remote") {
-      $("top-subtitle").textContent = activeRemote
-        ? `远程服务端中继 · ${activeRemote.name}`
-        : "远程服务端中继 · 请先添加服务端";
-      $("footer-status-title").textContent = activeRemote ? activeRemote.name : "未选择远程服务端";
-      $("footer-status-sub").textContent = activeRemote ? activeRemote.url : "点击右侧齿轮添加 FRP / 公网服务端";
+      $("top-subtitle").textContent = t("topSubRemote", activeRemote ? activeRemote.name : "");
+      $("footer-status-title").textContent = activeRemote ? activeRemote.name : t("footerRemoteNone");
+      $("footer-status-sub").textContent = activeRemote ? activeRemote.url : t("footerRemoteNoneSub");
       $("footer-status-dot").className = "status-dot " + (activeRemote ? "is-accent" : "is-error");
     } else {
-      const host = state.serverInfo?.hostname || state.health?.hostname || "本机服务端";
-      $("top-subtitle").textContent = `${host} · 内网直连唤醒`;
-      $("footer-status-title").textContent = "本机服务端运行中";
-      $("footer-status-sub").textContent = state.serverInfo?.lan_urls?.[0] || "已就绪，支持 FRP 映射";
+      const host = state.serverInfo?.hostname || state.health?.hostname || t("localHostFallback");
+      $("top-subtitle").textContent = t("topSubLocal", host);
+      $("footer-status-title").textContent = t("footerLocalTitle");
+      $("footer-status-sub").textContent = state.serverInfo?.lan_urls?.[0] || t("footerLocalSubDefault");
       $("footer-status-dot").className = "status-dot is-online";
     }
 
-    // 3. Hero Power Button & Target Label
-    const targetName = (state.draftName || "").trim() || (state.draftMac || "").trim() || "请填写目标设备";
+    const targetName = (state.draftName || "").trim() || (state.draftMac || "").trim() || t("fillTargetPrompt");
     $("hero-target-label").textContent = targetName;
     const orbit = $("power-orbit") || document.querySelector(".power-orbit");
     orbit.classList.remove("is-sending", "is-success", "is-error");
     if (state.wakeStatus === "sending") {
       orbit.classList.add("is-sending");
-      $("power-button-label").textContent = "发送中...";
+      $("power-button-label").textContent = t("heroBtnSending");
     } else if (state.wakeStatus === "success") {
       orbit.classList.add("is-success");
-      $("power-button-label").textContent = "已唤醒";
+      $("power-button-label").textContent = t("heroBtnSuccess");
     } else if (state.wakeStatus === "error") {
       orbit.classList.add("is-error");
-      $("power-button-label").textContent = "发送失败";
+      $("power-button-label").textContent = t("heroBtnError");
     } else {
-      $("power-button-label").textContent = "一键唤醒";
+      $("power-button-label").textContent = t("heroBtnIdle");
     }
 
     const statusEl = $("hero-status-text");
-    statusEl.textContent = state.wakeMessage || "点击发送魔术包唤醒目标主机";
+    statusEl.textContent = state.wakeMessage ? tr(state.wakeMessage) : t("heroStatusDefault");
     statusEl.className =
       "hero-status" +
       (state.wakeStatus === "success" ? " is-success" : state.wakeStatus === "error" ? " is-error" : "");
 
-    // 4. Draft Form Sync
     setInputIfChanged($("input-device-name"), state.draftName);
     setInputIfChanged($("input-mac"), state.draftMac);
     setInputIfChanged($("input-ip"), state.draftIp);
     setInputIfChanged($("input-port"), state.draftPort || 9);
 
     const idx = state.savedDevices.findIndex((d) => d.id === state.selectedDeviceId);
-    $("device-counter").textContent = idx >= 0 ? `${idx + 1}/${state.savedDevices.length}` : "新建";
-    $("btn-save-label").textContent = idx >= 0 ? "更新保存" : "保存设备";
+    $("device-counter").textContent = idx >= 0 ? `${idx + 1}/${state.savedDevices.length}` : t("counterNew");
+    $("btn-save-label").textContent = idx >= 0 ? t("btnUpdateDevice") : t("btnSaveDevice");
 
-    // 5. Mode Dock
     const isRemote = state.mode === "remote";
     $("mode-btn-local").classList.toggle("is-active", !isRemote);
     $("mode-btn-local").setAttribute("aria-selected", String(!isRemote));
@@ -366,33 +374,31 @@
     const serverPill = $("btn-active-server-pill");
     serverPill.hidden = !isRemote;
     if (isRemote) {
-      $("dock-server-name").textContent = activeRemote ? activeRemote.name : "添加服务端";
+      $("dock-server-name").textContent = activeRemote ? activeRemote.name : t("addServerShort");
       $("dock-server-dot").className = "status-dot " + (activeRemote ? "is-online" : "is-error");
     }
 
-    // 6. Settings Server Info
     if (state.serverInfo) {
       $("info-hostname").textContent = `${state.serverInfo.hostname} (${state.serverInfo.platform})`;
-      $("info-lan-urls").textContent = (state.serverInfo.lan_urls || []).join("  ·  ") || `端口 ${state.serverInfo.port}`;
+      $("info-lan-urls").textContent =
+        (state.serverInfo.lan_urls || []).join("  ·  ") || t("portLabel", state.serverInfo.port);
       const rawKey = state.serverInfo.api_key || "";
       $("info-api-key").textContent = revealApiKey
         ? rawKey
         : rawKey
           ? `${rawKey.slice(0, 5)}••••••••${rawKey.slice(-4)}`
-          : "未生成";
-      $("btn-toggle-key").textContent = revealApiKey ? "隐藏" : "显示";
+          : t("notGenerated");
+      $("btn-toggle-key").textContent = revealApiKey ? t("hideBtn") : t("showBtn");
 
       setInputIfChanged($("setting-broadcast"), state.serverInfo.default_broadcast || "255.255.255.255");
       setInputIfChanged($("setting-port"), state.serverInfo.default_port || 9);
       setInputIfChanged($("setting-repeat"), state.serverInfo.default_repeat || 3);
     }
 
-    // 7. Lists & Quick Strip
     renderQuickStrip(state);
     renderDrawerList(state);
     renderSettingsServers(state);
 
-    // 8. Toast from Core
     if (state.toast && state.toast.id !== lastToastId) {
       lastToastId = state.toast.id;
       showLocalToast(state.toast.text, state.toast.kind);
@@ -400,25 +406,34 @@
   }
 
   function bindEvents(core) {
-    // Drawer open/close
+    $("btn-toggle-lang").addEventListener("click", () => {
+      if (i18n) i18n.toggleLang();
+    });
+    $("lang-btn-zh").addEventListener("click", () => {
+      if (i18n) i18n.setLang("zh");
+    });
+    $("lang-btn-en").addEventListener("click", () => {
+      if (i18n) i18n.setLang("en");
+    });
+    if (i18n) {
+      i18n.subscribe(() => render(core.getState()));
+    }
+
     $("btn-open-drawer").addEventListener("click", openDrawer);
     $("btn-close-drawer").addEventListener("click", closeDrawer);
     $("drawer-scrim").addEventListener("click", closeDrawer);
 
-    // New device
     $("btn-new-device").addEventListener("click", () => {
       core.newBlankDevice();
       closeDrawer();
       $("input-device-name").focus();
     });
 
-    // Search
     $("drawer-search").addEventListener("input", (e) => {
       searchQuery = e.target.value;
       renderDrawerList(core.getState());
     });
 
-    // Drawer tabs
     document.querySelectorAll(".drawer-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         currentTab = btn.dataset.tab;
@@ -434,7 +449,6 @@
       });
     });
 
-    // Secondary toolbar action (scan LAN or clear history)
     $("btn-drawer-secondary").addEventListener("click", () => {
       if (currentTab === "lan") {
         core.scanLan();
@@ -443,7 +457,6 @@
       }
     });
 
-    // Delegated clicks inside drawer list
     $("drawer-list").addEventListener("click", (e) => {
       const target = e.target.closest("[data-action]");
       if (!target) return;
@@ -451,7 +464,7 @@
       if (action === "rename-saved") {
         e.stopPropagation();
         const dev = core.getState().savedDevices.find((d) => d.id === target.dataset.id);
-        const nextName = window.prompt("输入新的设备名称", dev ? dev.name : "");
+        const nextName = window.prompt(t("promptRename"), dev ? dev.name : "");
         if (nextName && nextName.trim()) {
           core.renameDevice(target.dataset.id, nextName.trim());
         }
@@ -500,7 +513,6 @@
       }
     });
 
-    // Quick device strip
     $("quick-devices-strip").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-quick-id]");
       if (!btn) return;
@@ -508,12 +520,8 @@
       if (dev) core.selectDevice(dev);
     });
 
-    // Hero Power Button
-    $("btn-wake-hero").addEventListener("click", () => {
-      core.wakeCurrent();
-    });
+    $("btn-wake-hero").addEventListener("click", () => core.wakeCurrent());
 
-    // Draft Inputs
     $("input-device-name").addEventListener("input", (e) => core.setDraft({ name: e.target.value }));
     $("input-mac").addEventListener("input", (e) => {
       const formatted = window.QuickWakeValidators
@@ -550,14 +558,12 @@
       renderDrawerList(core.getState());
     });
 
-    // Mode Switcher
     $("mode-btn-local").addEventListener("click", () => core.setMode("local"));
     $("mode-btn-remote").addEventListener("click", () => core.setMode("remote"));
     $("btn-active-server-pill").addEventListener("click", () => {
       $("settings-overlay").hidden = false;
     });
 
-    // Settings Overlay
     const openSettings = () => {
       closeDrawer();
       $("settings-overlay").hidden = false;
@@ -568,20 +574,19 @@
       $("settings-overlay").hidden = true;
     });
 
-    // Server info actions
     $("btn-copy-url").addEventListener("click", () => {
       const url = core.getState().serverInfo?.lan_urls?.[0] || window.location.origin;
-      copyText(url, "服务地址");
+      copyText(url, t("copyLabelUrl"));
     });
     $("btn-toggle-key").addEventListener("click", () => {
       revealApiKey = !revealApiKey;
       render(core.getState());
     });
     $("btn-copy-key").addEventListener("click", () => {
-      copyText(core.getState().serverInfo?.api_key || "", " API Key");
+      copyText(core.getState().serverInfo?.api_key || "", t("copyLabelKey"));
     });
     $("btn-rotate-key").addEventListener("click", async () => {
-      if (window.confirm("重置后旧的 API Key 将立即失效，确定继续吗？")) {
+      if (window.confirm(t("rotateKeyConfirm"))) {
         await core.rotateApiKey();
       }
     });
@@ -590,7 +595,6 @@
       core.logout();
     });
 
-    // Default WoL settings save
     $("btn-save-settings").addEventListener("click", () => {
       core.updateServerSettings({
         default_broadcast: $("setting-broadcast").value.trim() || "255.255.255.255",
@@ -599,7 +603,6 @@
       });
     });
 
-    // Remote server modal
     $("btn-add-server").addEventListener("click", () => {
       $("server-edit-id").value = "";
       $("server-name-input").value = "";
@@ -615,13 +618,13 @@
       const resEl = $("server-test-result");
       resEl.hidden = false;
       resEl.className = "test-result";
-      resEl.textContent = "正在连接测试...";
+      resEl.textContent = t("modalTesting");
       const res = await core.testRemoteServer(
         $("server-url-input").value.trim(),
         $("server-key-input").value.trim()
       );
       resEl.className = "test-result " + (res.ok ? "is-ok" : "is-fail");
-      resEl.textContent = res.message;
+      resEl.textContent = tr(res.message);
     });
     $("server-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -634,7 +637,6 @@
       $("server-modal").hidden = true;
     });
 
-    // Remote servers list click delegation
     $("settings-servers-list").addEventListener("click", (e) => {
       const useBtn = e.target.closest("[data-server-use]");
       if (useBtn) {
@@ -648,7 +650,6 @@
       }
     });
 
-    // Password modal
     $("btn-open-password-modal").addEventListener("click", () => {
       $("pw-current").value = "";
       $("pw-new").value = "";
@@ -663,7 +664,6 @@
       if (ok) $("password-modal").hidden = true;
     });
 
-    // Auth overlay
     $("auth-tab-password").addEventListener("click", () => {
       authLoginMode = "password";
       render(core.getState());
@@ -680,7 +680,7 @@
         const confirmPw = $("auth-confirm-input").value;
         if (pw !== confirmPw) {
           $("auth-error-msg").hidden = false;
-          $("auth-error-msg").textContent = "两次输入的密码不一致";
+          $("auth-error-msg").textContent = t("authPwMismatch");
           return;
         }
         await core.setupPassword(pw);
@@ -693,9 +693,10 @@
   }
 
   window.addEventListener("DOMContentLoaded", () => {
+    applyStaticTranslations();
     const core = window.QuickWakeCore;
     if (!core) {
-      $("hero-status-text").textContent = "核心逻辑模块未加载，请启动完整服务端。";
+      $("hero-status-text").textContent = t("coreMissing");
       return;
     }
     bindEvents(core);

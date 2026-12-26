@@ -48,7 +48,7 @@ class DesktopTests(unittest.TestCase):
             desktop.main(["--host", "127.0.0.1", "--port", "0"])
         webview.start.assert_called_once_with()
         call = webview.create_window.call_args
-        self.assertEqual(call.args, ("轻醒 QuickWake", call.kwargs["js_api"].url))
+        self.assertEqual(call.args, ("轻醒 · Relax WakeOnLan", call.kwargs["js_api"].url))
 
     def test_bridge(self):
         bridge = desktop.DesktopBridge(8787)

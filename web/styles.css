@@ -260,6 +260,14 @@ button {
   transform: translateY(-1px);
 }
 
+.lang-pill {
+  min-width: 46px;
+  justify-content: center;
+  padding: 0 13px;
+  font-weight: 600;
+  color: var(--ink-blue);
+}
+
 /* Search Input */
 .search-field {
   display: flex;

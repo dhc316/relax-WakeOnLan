@@ -42,6 +42,7 @@ fun DrawerSheet(
     onClearHistory: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val s = LocalStrings.current
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var query by remember { mutableStateOf("") }
     val timeFormatter = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
@@ -60,25 +61,23 @@ fun DrawerSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 18.dp)
         ) {
-            // Drawer Header (Matches Screenshot 1)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     BrandMark(Modifier.size(36.dp))
                     Spacer(Modifier.width(10.dp))
-                    BrandTitle()
+                    BrandTitle(s.appTitle)
                 }
-                CircleAction(icon = "close", description = "关闭") { onClose() }
+                CircleAction(icon = "close", description = s.closeDesc) { onClose() }
             }
 
             Spacer(Modifier.height(18.dp))
 
-            // Primary "+ 新建设备" Pill Button (Matches "+ 新建预设")
             PrimaryPillButton(
-                text = "新建设备",
+                text = s.btnNewDevice,
                 icon = "plus",
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
@@ -89,7 +88,6 @@ fun DrawerSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            // Search Field
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -111,7 +109,7 @@ fun DrawerSheet(
                         modifier = Modifier.weight(1f),
                         decorationBox = { inner ->
                             if (query.isEmpty()) {
-                                Text("搜索设备、MAC 或历史", fontSize = 13.5.sp, color = Ink.Muted)
+                                Text(s.searchPlaceholder, fontSize = 13.5.sp, color = Ink.Muted)
                             }
                             inner()
                         }
@@ -121,7 +119,6 @@ fun DrawerSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            // 3 Tabs: Saved / Server Online / History
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -130,23 +127,22 @@ fun DrawerSheet(
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                DrawerTabButton("已保存", activeTab == DrawerTab.SAVED, Modifier.weight(1f)) {
+                DrawerTabButton(s.tabSaved, activeTab == DrawerTab.SAVED, Modifier.weight(1f)) {
                     activeTab = DrawerTab.SAVED
                 }
-                DrawerTabButton("服务端列表", activeTab == DrawerTab.SERVER_ONLINE, Modifier.weight(1f)) {
+                DrawerTabButton(s.tabServer, activeTab == DrawerTab.SERVER_ONLINE, Modifier.weight(1f)) {
                     activeTab = DrawerTab.SERVER_ONLINE
                     if (state.onlineLanDevices.isEmpty() && state.activeServer != null) {
                         onRefreshServer(false)
                     }
                 }
-                DrawerTabButton("历史记录", activeTab == DrawerTab.HISTORY, Modifier.weight(1f)) {
+                DrawerTabButton(s.tabHistory, activeTab == DrawerTab.HISTORY, Modifier.weight(1f)) {
                     activeTab = DrawerTab.HISTORY
                 }
             }
 
             Spacer(Modifier.height(12.dp))
 
-            // Section Header + Action
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -156,9 +152,9 @@ fun DrawerSheet(
             ) {
                 Text(
                     text = when (activeTab) {
-                        DrawerTab.SAVED -> "已保存设备 (${state.savedDevices.size})"
-                        DrawerTab.SERVER_ONLINE -> "服务端与局域网 (${state.serverDevices.size + state.onlineLanDevices.size})"
-                        DrawerTab.HISTORY -> "唤醒历史 (${state.history.size})"
+                        DrawerTab.SAVED -> "${s.sectionSaved} (${state.savedDevices.size})"
+                        DrawerTab.SERVER_ONLINE -> "${s.sectionServer} (${state.serverDevices.size + state.onlineLanDevices.size})"
+                        DrawerTab.HISTORY -> "${s.sectionHistory} (${state.history.size})"
                     },
                     fontSize = 12.5.sp,
                     color = Ink.Muted
@@ -166,7 +162,7 @@ fun DrawerSheet(
                 when (activeTab) {
                     DrawerTab.SERVER_ONLINE -> {
                         Text(
-                            text = if (state.isScanningLan) "扫描中..." else "扫描内网",
+                            text = if (state.isScanningLan) s.scanningLan else s.scanLan,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Ink.Blue,
@@ -178,7 +174,7 @@ fun DrawerSheet(
                     }
                     DrawerTab.HISTORY -> if (state.history.isNotEmpty()) {
                         Text(
-                            text = "清空",
+                            text = s.clear,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Ink.Blue,
@@ -194,7 +190,6 @@ fun DrawerSheet(
 
             Spacer(Modifier.height(8.dp))
 
-            // List Content
             val q = query.trim().lowercase()
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -207,7 +202,7 @@ fun DrawerSheet(
                                 it.mac.lowercase().contains(q) || it.ip.lowercase().contains(q)
                         }
                         if (list.isEmpty()) {
-                            item { EmptyHint("还没有保存的设备\n在主页填好 MAC 后点击保存即可") }
+                            item { EmptyHint(s.emptySaved) }
                         } else {
                             items(list, key = { it.id }) { dev ->
                                 val selected = dev.id == state.selectedDeviceId
@@ -226,7 +221,7 @@ fun DrawerSheet(
                                     ) {
                                         Column(Modifier.weight(1f)) {
                                             Text(
-                                                text = dev.name.ifBlank { "未命名设备" },
+                                                text = dev.name.ifBlank { s.unnamedDevice },
                                                 fontSize = 15.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = Ink.Dark,
@@ -257,7 +252,7 @@ fun DrawerSheet(
 
                     DrawerTab.SERVER_ONLINE -> {
                         if (state.activeServer == null) {
-                            item { EmptyHint("尚未配置服务端\n点击右下角齿轮添加 FRP / 公网服务端") }
+                            item { EmptyHint(s.emptyServerUnconfigured) }
                         } else {
                             val srvDevs = state.serverDevices.filter {
                                 q.isEmpty() || it.name.lowercase().contains(q) || it.mac.lowercase().contains(q)
@@ -267,11 +262,11 @@ fun DrawerSheet(
                                     it.mac.lowercase().contains(q) || it.ip.lowercase().contains(q)
                             }
                             if (srvDevs.isEmpty() && onlineDevs.isEmpty()) {
-                                item { EmptyHint("暂未获取到服务端设备\n点击上方「扫描内网」刷新列表") }
+                                item { EmptyHint(s.emptyServerDevices) }
                             }
                             if (srvDevs.isNotEmpty()) {
                                 item {
-                                    Text("服务端已保存", fontSize = 11.5.sp, color = Ink.Muted, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
+                                    Text(s.serverSavedHeader, fontSize = 11.5.sp, color = Ink.Muted, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
                                 }
                                 items(srvDevs, key = { "srv_${it.id}" }) { dev ->
                                     Surface(
@@ -291,14 +286,14 @@ fun DrawerSheet(
                                                 Text(dev.name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
                                                 Text("${dev.mac} · ${dev.ip}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = Ink.Muted)
                                             }
-                                            TinyTag("服务端")
+                                            TinyTag(s.serverTag)
                                         }
                                     }
                                 }
                             }
                             if (onlineDevs.isNotEmpty()) {
                                 item {
-                                    Text("局域网在线发现", fontSize = 11.5.sp, color = Ink.Muted, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
+                                    Text(s.lanOnlineHeader, fontSize = 11.5.sp, color = Ink.Muted, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
                                 }
                                 items(onlineDevs, key = { "lan_${it.mac}_${it.ip}" }) { lan ->
                                     Surface(
@@ -347,7 +342,7 @@ fun DrawerSheet(
                             q.isEmpty() || it.deviceName.lowercase().contains(q) || it.mac.lowercase().contains(q)
                         }
                         if (list.isEmpty()) {
-                            item { EmptyHint("暂无唤醒历史记录") }
+                            item { EmptyHint(s.emptyHistory) }
                         } else {
                             items(list, key = { it.id }) { h ->
                                 Surface(
@@ -374,7 +369,7 @@ fun DrawerSheet(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 TinyTag(
-                                                    text = if (h.mode == WakeMode.SERVER) "服务端" else "直连",
+                                                    text = if (h.mode == WakeMode.SERVER) s.modeBadgeServer else s.modeBadgeDirect,
                                                     color = if (h.success) Ink.Green else Ink.Danger
                                                 )
                                             }
@@ -397,16 +392,12 @@ fun DrawerSheet(
 
             HorizontalDivider(color = Ink.Line, modifier = Modifier.padding(vertical = 10.dp))
 
-            // Drawer Footer (Matches Screenshot 1 bottom "保存在本机" + circular settings button)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Box(
                         Modifier
                             .size(9.dp)
@@ -416,13 +407,13 @@ fun DrawerSheet(
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = if (state.mode == WakeMode.DIRECT) "保存在本机" else (state.activeServer?.name ?: "未连接服务端"),
+                            text = if (state.mode == WakeMode.DIRECT) s.footerLocalTitle else (state.activeServer?.name ?: s.footerServerNone),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = Ink.Dark
                         )
                         Text(
-                            text = if (state.mode == WakeMode.DIRECT) "设备与历史，随时唤醒" else state.serverStatusText,
+                            text = if (state.mode == WakeMode.DIRECT) s.footerLocalSub else s.tr(state.serverStatusText),
                             fontSize = 11.5.sp,
                             color = Ink.Muted,
                             maxLines = 1,
@@ -430,7 +421,7 @@ fun DrawerSheet(
                         )
                     }
                 }
-                CircleAction(icon = "settings", description = "设置") {
+                CircleAction(icon = "settings", description = s.settingsTitle) {
                     onClose()
                     onOpenSettings()
                 }

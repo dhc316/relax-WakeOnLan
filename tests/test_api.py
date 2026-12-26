@@ -52,7 +52,7 @@ class ApiTests(unittest.TestCase):
                                            "initialized", "hostname", "lan_ips", "port"})
             self.assertFalse(health["initialized"])
             self.assertTrue(health["auth_required"])
-            self.assertEqual(health["app"], "QuickWake")
+            self.assertEqual(health["app"], "Relax WakeOnLan")
             self.assertEqual(health["status"], "ok")
             self.assertEqual(health["version"], "1.0.0")
             self.assertEqual(health["port"], 8787)

@@ -45,6 +45,7 @@ fun HomeScreen(
     onSelectDevice: (SavedDevice) -> Unit,
     onModeChange: (WakeMode) -> Unit
 ) {
+    val s = LocalStrings.current
     val activeList = remember(state.mode, state.savedDevices, state.serverDevices) {
         if (state.mode == WakeMode.SERVER && state.serverDevices.isNotEmpty()) {
             state.serverDevices
@@ -59,7 +60,6 @@ fun HomeScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Bar (Matches Screenshot 2)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -74,12 +74,12 @@ fun HomeScreen(
                 BrandMark(Modifier.size(38.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    BrandTitle()
+                    BrandTitle(s.appTitle)
                     Text(
                         text = if (state.mode == WakeMode.DIRECT) {
-                            "直接 WoL · 局域网广播"
+                            s.subtitleDirect
                         } else {
-                            state.activeServer?.let { "服务端中继 · ${it.name}" } ?: "服务端中继 · 未配置"
+                            state.activeServer?.let { "${s.subtitleServerPrefix}${it.name}" } ?: s.subtitleServerNone
                         },
                         fontSize = 12.5.sp,
                         color = Ink.Muted,
@@ -88,12 +88,11 @@ fun HomeScreen(
                     )
                 }
             }
-            CircleAction(icon = "menu", description = "打开菜单") {
+            CircleAction(icon = "menu", description = s.openMenuDesc) {
                 onOpenDrawer(DrawerTab.SAVED)
             }
         }
 
-        // Scrollable Body: Center-Upper Hero Power Button + Target Config Card
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -103,7 +102,6 @@ fun HomeScreen(
         ) {
             Spacer(Modifier.height(10.dp))
 
-            // Current Target Chip
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = Ink.Card.copy(alpha = 0.88f),
@@ -121,7 +119,7 @@ fun HomeScreen(
                             .background(if (state.mode == WakeMode.SERVER) Ink.Green else Ink.Blue)
                     )
                     Text(
-                        text = state.draftName.ifBlank { state.draftMac.ifBlank { "未命名目标设备" } },
+                        text = state.draftName.ifBlank { state.draftMac.ifBlank { s.unnamedTarget } },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         color = Ink.Dark,
@@ -133,11 +131,7 @@ fun HomeScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            // Hero Large Circular Power Button (Center-Upper)
-            HeroPowerButton(
-                wakeState = state.wakeState,
-                onClick = onWakeClick
-            )
+            HeroPowerButton(wakeState = state.wakeState, onClick = onWakeClick)
 
             Spacer(Modifier.height(14.dp))
 
@@ -147,7 +141,7 @@ fun HomeScreen(
                 else -> Ink.Muted
             }
             Text(
-                text = state.wakeStatusText,
+                text = s.tr(state.wakeStatusText),
                 fontSize = 13.5.sp,
                 fontWeight = if (state.wakeState == WakeVisualState.IDLE) FontWeight.Normal else FontWeight.Medium,
                 color = statusColor,
@@ -155,7 +149,6 @@ fun HomeScreen(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Horizontal Saved Device Quick Switcher
             if (activeList.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
                 Row(
@@ -187,7 +180,6 @@ fun HomeScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // Target Configuration Card (Matches Screenshot 2 Composer Card)
             TargetConfigCard(
                 state = state,
                 activeList = activeList,
@@ -207,7 +199,6 @@ fun HomeScreen(
             Spacer(Modifier.height(18.dp))
         }
 
-        // Bottom Mode Switcher Dock (Direct WoL / Server Relay)
         BottomModeDock(
             mode = state.mode,
             activeServer = state.activeServer,
@@ -219,10 +210,8 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HeroPowerButton(
-    wakeState: WakeVisualState,
-    onClick: () -> Unit
-) {
+private fun HeroPowerButton(wakeState: WakeVisualState, onClick: () -> Unit) {
+    val s = LocalStrings.current
     val infinite = rememberInfiniteTransition(label = "wakePulse")
     val pulseScale by infinite.animateFloat(
         initialValue = 0.96f,
@@ -260,11 +249,7 @@ private fun HeroPowerButton(
         label = "btnBottom"
     )
 
-    Box(
-        modifier = Modifier.size(192.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        // Outer ambient halo ring
+    Box(modifier = Modifier.size(192.dp), contentAlignment = Alignment.Center) {
         if (wakeState == WakeVisualState.SENDING) {
             Box(
                 modifier = Modifier
@@ -281,8 +266,6 @@ private fun HeroPowerButton(
                 .clip(CircleShape)
                 .background(Ink.Card.copy(alpha = 0.78f))
         )
-
-        // Core circular power button
         Box(
             modifier = Modifier
                 .size(152.dp)
@@ -292,19 +275,14 @@ private fun HeroPowerButton(
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Glyph(
-                    name = "power",
-                    modifier = Modifier.size(48.dp),
-                    tint = Color.White,
-                    description = "发送唤醒信号"
-                )
+                Glyph(name = "power", modifier = Modifier.size(48.dp), tint = Color.White, description = s.wakeBtnIdle)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = when (wakeState) {
-                        WakeVisualState.SENDING -> "发送中"
-                        WakeVisualState.SUCCESS -> "已发送"
-                        WakeVisualState.ERROR -> "重试"
-                        WakeVisualState.IDLE -> "一键唤醒"
+                        WakeVisualState.SENDING -> s.wakeBtnSending
+                        WakeVisualState.SUCCESS -> s.wakeBtnSuccess
+                        WakeVisualState.ERROR -> s.wakeBtnRetry
+                        WakeVisualState.IDLE -> s.wakeBtnIdle
                     },
                     color = Color.White,
                     fontSize = 13.5.sp,
@@ -328,6 +306,7 @@ private fun TargetConfigCard(
     onNewDraft: () -> Unit,
     onOpenList: () -> Unit
 ) {
+    val s = LocalStrings.current
     val selectedIdx = activeList.indexOfFirst { it.id == state.selectedDeviceId }
 
     Surface(
@@ -338,32 +317,22 @@ private fun TargetConfigCard(
             .softShadow(26.dp, 0.10f, 9.dp)
     ) {
         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
-            // Card Header: Inline Device Name (Rename) + Counter
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(Ink.Blue)
-                )
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Ink.Blue))
                 Spacer(Modifier.width(10.dp))
                 BasicTextField(
                     value = state.draftName,
                     onValueChange = onDraftNameChange,
                     singleLine = true,
-                    textStyle = TextStyle(
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Ink.Dark
-                    ),
+                    textStyle = TextStyle(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark),
                     cursorBrush = SolidColor(Ink.Blue),
                     modifier = Modifier.weight(1f),
                     decorationBox = { inner ->
                         if (state.draftName.isEmpty()) {
-                            Text("输入设备名称（可重命名）", fontSize = 15.sp, color = Ink.Muted)
+                            Text(s.namePlaceholder, fontSize = 15.sp, color = Ink.Muted)
                         }
                         inner()
                     }
@@ -372,20 +341,16 @@ private fun TargetConfigCard(
                 Glyph("edit", modifier = Modifier.size(16.dp), tint = Ink.Muted)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (selectedIdx >= 0) "${selectedIdx + 1}/${activeList.size}" else "新建",
+                    text = if (selectedIdx >= 0) "${selectedIdx + 1}/${activeList.size}" else s.counterNew,
                     fontSize = 12.sp,
                     color = Ink.Muted
                 )
             }
 
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 12.dp),
-                color = Ink.Line
-            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Ink.Line)
 
-            // MAC Address Field
             FlatField(
-                label = "MAC 地址",
+                label = s.labelMac,
                 value = state.draftMac,
                 placeholder = "AA:BB:CC:DD:EE:FF",
                 onValueChange = onDraftMacChange,
@@ -394,13 +359,9 @@ private fun TargetConfigCard(
 
             Spacer(Modifier.height(10.dp))
 
-            // IP / Broadcast + Port Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlatField(
-                    label = "目标 IP / 广播地址",
+                    label = s.labelIp,
                     value = state.draftIp,
                     placeholder = "255.255.255.255",
                     onValueChange = onDraftIpChange,
@@ -408,7 +369,7 @@ private fun TargetConfigCard(
                     modifier = Modifier.weight(1f)
                 )
                 FlatField(
-                    label = "端口",
+                    label = s.labelPort,
                     value = state.draftPort,
                     placeholder = "9",
                     onValueChange = onDraftPortChange,
@@ -420,7 +381,6 @@ private fun TargetConfigCard(
 
             Spacer(Modifier.height(14.dp))
 
-            // Bottom Card Action Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -439,7 +399,7 @@ private fun TargetConfigCard(
                         ) {
                             Glyph("check", modifier = Modifier.size(16.dp), tint = Ink.Blue)
                             Text(
-                                text = if (selectedIdx >= 0) "更新保存" else "保存设备",
+                                text = if (selectedIdx >= 0) s.btnUpdateDevice else s.btnSaveDevice,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Ink.Blue
@@ -463,7 +423,7 @@ private fun TargetConfigCard(
                                 tint = Ink.Dark
                             )
                             Text(
-                                text = if (state.mode == WakeMode.SERVER) "服务端设备" else "已保存列表",
+                                text = if (state.mode == WakeMode.SERVER) s.btnServerDevices else s.btnSavedList,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Ink.Dark
@@ -479,7 +439,7 @@ private fun TargetConfigCard(
                     modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Glyph("plus", modifier = Modifier.size(17.dp), tint = Ink.Muted, description = "新建设备")
+                        Glyph("plus", modifier = Modifier.size(17.dp), tint = Ink.Muted, description = s.newDeviceDesc)
                     }
                 }
             }
@@ -554,6 +514,7 @@ private fun BottomModeDock(
     onModeChange: (WakeMode) -> Unit,
     onServerPillClick: () -> Unit
 ) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -586,7 +547,7 @@ private fun BottomModeDock(
                             )
                     )
                     Text(
-                        text = activeServer?.let { "${it.name} · 点击切换或配置" } ?: "尚未配置服务端 · 点此添加",
+                        text = activeServer?.let { "${it.name}${s.serverPillSwitchSuffix}" } ?: s.serverPillConfigure,
                         fontSize = 12.5.sp,
                         color = Ink.Dark,
                         maxLines = 1,
@@ -596,7 +557,6 @@ private fun BottomModeDock(
             }
         }
 
-        // Mode Segmented Pill (Direct WoL / Server Relay)
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = Ink.Card.copy(alpha = 0.92f),
@@ -609,14 +569,14 @@ private fun BottomModeDock(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ModeSegmentButton(
-                    text = "直接 WoL",
+                    text = s.modeDirect,
                     icon = "wifi",
                     selected = mode == WakeMode.DIRECT,
                     modifier = Modifier.weight(1f),
                     onClick = { onModeChange(WakeMode.DIRECT) }
                 )
                 ModeSegmentButton(
-                    text = "连接服务端",
+                    text = s.modeServer,
                     icon = "globe",
                     selected = mode == WakeMode.SERVER,
                     modifier = Modifier.weight(1f),
@@ -645,11 +605,7 @@ private fun ModeSegmentButton(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Glyph(
-                name = icon,
-                modifier = Modifier.size(16.dp),
-                tint = if (selected) Color.White else Ink.Muted
-            )
+            Glyph(name = icon, modifier = Modifier.size(16.dp), tint = if (selected) Color.White else Ink.Muted)
             Spacer(Modifier.width(7.dp))
             Text(
                 text = text,

@@ -78,7 +78,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     config = config or Config.from_env()
     store = Store(config.data_dir)
     auth = Auth(store, config)
-    app = FastAPI(title="QuickWake", version=__version__, redirect_slashes=False,
+    app = FastAPI(title="Relax WakeOnLan", version=__version__, redirect_slashes=False,
                   dependencies=[Depends(no_store)],
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.config = config
@@ -94,7 +94,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {
-            "status": "ok", "app": "QuickWake", "version": __version__,
+            "status": "ok", "app": "Relax WakeOnLan", "version": __version__,
             "platform": config.platform, "auth_required": True,
             "initialized": store.auth_state() is not None,
             "hostname": socket.gethostname(), "lan_ips": get_lan_ips(), "port": config.port,

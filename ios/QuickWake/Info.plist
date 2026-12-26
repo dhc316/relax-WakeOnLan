@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>轻醒</string>
+    <string>Relax WakeOnLan</string>
     <key>CFBundleIdentifier</key>
     <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleName</key>
-    <string>QuickWake</string>
+    <string>RelaxWakeOnLan</string>
     <key>CFBundleShortVersionString</key>
     <string>1.0.0</string>
     <key>CFBundleVersion</key>
@@ -15,7 +15,7 @@
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>轻醒需要访问局域网权限以直接发送 Wake-on-LAN 魔术包唤醒电脑。</string>
+    <string>Relax WakeOnLan requires local network access to send Wake-on-LAN magic packets directly on your LAN.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

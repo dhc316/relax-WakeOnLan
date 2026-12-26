@@ -1,0 +1,193 @@
+<div align="center">
+
+<img src="web/assets/brand.svg" width="76" height="76" alt="Relax WakeOnLan" />
+
+# Relax WakeOnLan (轻醒)
+
+**Deploy Once on Your LAN, Wake Any Machine Anywhere · Bilingual Cross-Platform Wake-on-LAN Suite**
+
+[简体中文](README.md) | **English**
+
+[![Windows](https://img.shields.io/badge/Windows-Desktop%20App%20%2B%20WebUI-526BC0?style=flat-square)](#windows-desktop-app--webui)
+[![Linux](https://img.shields.io/badge/Linux-Server%20%2B%20WebUI-526BC0?style=flat-square)](#linux-server)
+[![Docker](https://img.shields.io/badge/Docker-NAS%20%2F%20Soft%20Router%20Ready-526BC0?style=flat-square)](#docker-deployment-recommended-for-nas--soft-routers)
+[![Android](https://img.shields.io/badge/Android-Jetpack%20Compose-5B8C83?style=flat-square)](#android-client)
+[![iOS](https://img.shields.io/badge/iOS-SwiftUI%20(Untested)-9D9BCC?style=flat-square)](#ios-client)
+[![i18n](https://img.shields.io/badge/Language-English%20%2F%20中文-526BC0?style=flat-square)](#key-features)
+
+</div>
+
+> [!IMPORTANT]
+> - **iOS Disclaimer**: The developer does **not** own an iOS or macOS device, so the SwiftUI client under `ios/` is **untested and unverified on real Apple hardware / Xcode**. The full source code is provided as-is — testing reports and PRs from iOS users are warmly welcomed!
+> - **Issues & Stars**: Found a bug, router/NIC quirk, or have a feature request? Please feel free to open an [Issue](https://github.com/dhc316/relax-WakeOnLan/issues)! If Relax WakeOnLan helps you, **thank you so much for leaving a Star ⭐!**
+
+---
+
+## Why Relax WakeOnLan? (Core Advantage)
+
+Traditional remote Wake-on-LAN setups force you to configure static ARP entries, multiple UDP port-forwards, or expose WoL ports directly to the public internet for every single PC on your network.
+
+**Relax WakeOnLan solves this with a "Single LAN Relay Server + Dual-Mode Mobile Client" design:**
+
+- **Deploy on just ONE always-on LAN device**: Run the lightweight server via **Docker, Linux, or Windows** on your **NAS, soft router (OpenWrt / iStoreOS), mini-PC, or always-on Windows desktop**.
+- **Never expose individual PCs to the internet**: Every desktop, workstation, or gaming rig on your LAN only needs standard WoL enabled in BIOS/NIC — **no public ports per machine required**.
+- **One authenticated entry point via FRP / Public IP / HTTPS**: Expose only this single Relax WakeOnLan server (protected by password login, API Key authentication, and brute-force rate limiting). When you tap Wake from outside your network, the client talks securely to your LAN server, and the server broadcasts the WoL magic packet inside your local network.
+- **Bilingual (English / Chinese) & Seamless Direct WoL at Home**: Every client supports instant **English / 中文** switching. When you are back on your home Wi-Fi, mobile clients can switch to **Direct WoL** mode to send UDP magic packets locally without needing a server at all.
+
+```mermaid
+flowchart LR
+    A["📱 Mobile App (Android / iOS)<br/>or Any Remote Browser"]
+    B["🌐 FRP / Public IP / HTTPS<br/>(Only 1 Authenticated Entry Point)"]
+    C["🏠 LAN Relax WakeOnLan Server<br/>Docker / NAS / Soft Router / Linux / Windows"]
+    D["🖥️ Study Desktop"]
+    E["🎮 Living Room Gaming PC"]
+    F["🐧 Studio Linux Node"]
+
+    A -- "HTTPS + API Key Auth" --> B --> C
+    C -- "LAN UDP Magic Packet" --> D
+    C -- "LAN UDP Magic Packet" --> E
+    C -- "LAN UDP Magic Packet" --> F
+```
+
+---
+
+## Live Screenshots
+
+> Flat, airy mist-gradient aesthetic across every platform — centered large circular power button, clean floating device card, slide-in navigation drawer, and instant **English / 中文** bilingual toggle.
+
+### Desktop & WebUI (Bilingual Live Views)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/desktop-home-en.png" alt="English Desktop Home" />
+      <br /><sub><b>English UI</b>: Centered Hero Power Button · Quick Switch Chips · Target Config Card</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/desktop-home.png" alt="Chinese Desktop Home" />
+      <br /><sub><b>Chinese UI (中文)</b>: Instant one-click bilingual switching</sub>
+    </td>
+  </tr>
+</table>
+
+### Settings & Responsive Mobile Layout (Unified with Android Compose & iOS SwiftUI)
+
+<table>
+  <tr>
+    <td width="46%" align="center">
+      <img src="docs/screenshots/desktop-settings.png" alt="Server Access & Settings" />
+      <br /><sub><b>Settings</b>: Language Toggle · LAN URLs & API Key · Remote Relay Servers</sub>
+    </td>
+    <td width="27%" align="center">
+      <img src="docs/screenshots/mobile-home.png" alt="Mobile Home" />
+      <br /><sub><b>Mobile Home</b>: One-thumb Power Button · Bottom Mode Switcher</sub>
+    </td>
+    <td width="27%" align="center">
+      <img src="docs/screenshots/mobile-drawer.png" alt="Mobile Navigation Drawer" />
+      <br /><sub><b>Drawer</b>: Saved Devices · LAN Online Discovery · Wake History</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Platform Matrix
+
+| Platform | Role | Status | Highlights |
+| --- | --- | --- | --- |
+| **Docker** | Server + WebUI | Verified | Ideal for **NAS / Soft Routers**; `host` networking enables real L2 WoL broadcast & ARP discovery |
+| **Linux** | Server + WebUI | Verified | Lightweight FastAPI + SQLite with `systemd` unit and install script |
+| **Windows** | Desktop App + Server + WebUI | Verified | Native `pywebview` desktop window serving WebUI & Relay API simultaneously + PyInstaller script |
+| **Android** | Mobile Client | Built & Unit-Tested | Native Kotlin + Jetpack Compose with **Direct UDP WoL** + **Server Relay** modes + EN/ZH i18n |
+| **iOS** | Mobile Client | ⚠️ Untested | Native SwiftUI + `Network.framework` (unverified — developer has no iOS device; PRs welcome!) |
+
+## Key Features
+
+- **Full Bilingual Support (English / 中文)**: Automatic system locale detection plus instant in-app switching on WebUI, Windows Desktop, Android, and iOS.
+- **Simple, Hardened Authentication**: First-run admin password setup, HMAC-SHA256 session tokens, rotatable `qw_` API Keys, login brute-force rate limiting (10 attempts / 5 min), and reverse-proxy `X-Forwarded-For` support.
+- **Reliable Multi-Target Magic Packets**: Accepts any MAC format (`:`, `-`, `.`, or bare 12 hex digits) and broadcasts multiple packets to the target IP, derived `/24` subnet broadcast, and `255.255.255.255`.
+- **LAN Online Device Discovery**: Cross-platform ARP table parsing (`arp -a` on Windows, `/proc/net/arp` & `ip neigh` on Linux/Docker) with optional lightweight active scan.
+- **Device Management & History**: Save, rename, search, quick-switch devices, and re-wake directly from wake history.
+
+---
+
+## Quick Start
+
+### Docker Deployment (Recommended for NAS / Soft Routers)
+
+Use `host` networking on your NAS, soft router, or Linux server so L2 broadcasts and ARP scanning work natively:
+
+```bash
+git clone https://github.com/dhc316/relax-WakeOnLan.git
+cd relax-WakeOnLan/deploy
+
+# Optional: preset password via env var (or configure on first visit in WebUI)
+WOL_PASSWORD="your-strong-password" docker compose up -d --build
+```
+
+Open `http://<YOUR-NAS-OR-ROUTER-IP>:8787`, then copy the **API Key** from Settings into your mobile app.
+
+### Linux Server
+
+```bash
+pip install -r server/requirements.txt
+WOL_PASSWORD="your-strong-password" python3 -m server.main --host 0.0.0.0 --port 8787
+```
+
+Use [deploy/install-linux.sh](deploy/install-linux.sh) and [deploy/quickwake.service](deploy/quickwake.service) to run as a `systemd` service.
+
+### Windows Desktop App + WebUI
+
+```powershell
+pip install -r server/requirements.txt pywebview
+python -m desktop.windows_app
+```
+
+- Headless server mode: `python -m desktop.windows_app --headless`
+- Build standalone `.exe`: `python desktop/build_windows.py`
+
+### FRP Tunnel Example (`frpc.toml`)
+
+Only expose port `8787` of your **single** LAN Relax WakeOnLan server:
+
+```toml
+[[proxies]]
+name = "relax-wol"
+type = "tcp" # or http / https behind a reverse proxy
+localIP = "127.0.0.1"
+localPort = 8787
+remotePort = 18787
+```
+
+### Android Client
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy/build-android.ps1 -Tasks testDebugUnitTest,assembleDebug
+```
+
+Compiled APK output: `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+### iOS Client
+
+> ⚠️ Note: The developer has no iOS/macOS hardware, so this target has not been built or tested on a physical device yet.
+
+Source files live in `ios/QuickWake/` (SwiftUI + `Network.framework`). On macOS, run `xcodegen generate` inside `ios/QuickWake/` to generate the Xcode project.
+
+---
+
+## Running Tests
+
+```bash
+# Python server + Windows desktop tests (34 tests)
+python -m unittest discover -s tests -p "test_*.py" -v
+
+# WebUI core logic tests (14 tests)
+node --test tests/test_web_core.mjs
+```
+
+---
+
+## Contributing & Support
+
+- Found an issue, want to share router/NIC compatibility tips, or willing to help test the iOS build? Please open an [Issue](https://github.com/dhc316/relax-WakeOnLan/issues) or submit a PR!
+- If **Relax WakeOnLan** is useful to you, **thank you for giving it a Star ⭐!**

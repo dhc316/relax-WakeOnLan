@@ -9,7 +9,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--windowed",
-        "--name", "QuickWake", "--paths", str(root), "--add-data", "web;web",
+        "--name", "RelaxWakeOnLan", "--paths", str(root), "--add-data", "web;web",
         "--collect-submodules", "uvicorn", "--collect-data", "webview",
         "desktop/windows_app.py",
     ], cwd=root, check=True)
