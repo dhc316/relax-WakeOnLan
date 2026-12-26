@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# Runtime Data & Secrets
+data/
+deploy/data/
+*.db
+*.sqlite
+*.sqlite3
+.env
+.codex-workflow-lock.json
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+android/local.properties
+*.iml
+
+# iOS / macOS
+.DS_Store
+ios/QuickWake/*.xcodeproj/xcuserdata/
+ios/QuickWake/DerivedData/
+
+# IDE / Misc
+.idea/
+.vscode/
+*.log

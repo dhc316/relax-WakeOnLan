@@ -1,0 +1,447 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+import validators from "../web/core/validators.js";
+import { createApiClient } from "../web/core/api.js";
+import { createQuickWakeCore } from "../web/core/store.js";
+
+const { normalizeMac, formatMacInput, isValidMac, isValidIpv4, parsePort } = validators;
+const MAC = "AA:BB:CC:DD:EE:FF";
+const REMOTE = "https://wol.example.com";
+const profile = { name: "Home", url: REMOTE + "///", apiKey: "qw_home" };
+const device = { name: "PC", mac: MAC, ip: "192.168.1.10", port: 7, note: "desk", favorite: false };
+const defaults = { default_broadcast: "192.168.1.255", default_port: 7, default_repeat: 4 };
+const json = (data, status = 200) => Response.json(data, { status });
+const denied = () => json({ error: { code: "UNAUTHORIZED", message: "登录凭据无效" } }, 401);
+
+test("classic scripts and CommonJS expose the same controller surface without a bundler", async () => {
+  const context = vm.createContext({ URL, setTimeout, clearTimeout });
+  vm.runInContext("window = globalThis", context);
+  for (const name of ["validators", "api", "store"]) {
+    const source = await readFile(new URL("../web/core/" + name + ".js", import.meta.url), "utf8");
+    vm.runInContext(source, context, { filename: name + ".js" });
+  }
+  const browser = context.window;
+  assert.equal(browser.QuickWakeValidators.normalizeMac("aabbccddeeff"), MAC);
+  assert.equal(typeof browser.QuickWakeApi().getDevices, "function");
+  assert.equal(globalThis.QuickWakeValidators, validators);
+  assert.equal(globalThis.QuickWakeApi, createApiClient);
+  assert.deepEqual(Object.keys(browser.QuickWakeCore), Object.keys(globalThis.QuickWakeCore));
+  browser.fetch = async () => json({ initialized: false });
+  await browser.QuickWakeCore.init();
+  assert.equal(browser.QuickWakeCore.getState().needsSetup, true);
+});
+
+test("MAC normalization validates the full address, not just the first twelve hex digits", () => {
+  for (const raw of ["aabbccDDEEFF", " aa:bb:cc:dd:ee:ff ", "aa-bb-cc-dd-ee-ff",
+    "AA.BB.CC.DD.EE.FF", "aabb.ccdd.eeff", "aa bb cc dd ee ff"]) {
+    assert.equal(normalizeMac(raw), MAC);
+    assert.equal(isValidMac(raw), true);
+  }
+  for (const raw of [null, 123456789012, "", "aabbccddeef", "aabbccddeeff0", "aa_bb_cc_dd_ee_ff",
+    "aabbccddeefg", "aa:bb:cc:dd:ee::ff", "aa:bb:cc:dd:ee:ff!"]) {
+    assert.equal(normalizeMac(raw), "");
+    assert.equal(isValidMac(raw), false);
+  }
+});
+
+test("live formatting tolerates partial pairs, noise, and extra pasted digits", () => {
+  for (const [raw, formatted] of [["", ""], ["z-", ""], ["a", "A"], ["aB:", "AB"],
+    ["aab", "AA:B"], ["a.a-bb :zCcD", "AA:BB:CC:D"], ["Aabb.ccdD.eeff1122", MAC]]) {
+    assert.equal(formatMacInput(raw), formatted);
+    assert.equal(formatMacInput(formatted), formatted);
+  }
+});
+
+test("optional IPv4 matches the server's strict decimal octets", () => {
+  for (const ip of ["", " \t ", "0.0.0.0", " 10.0.1.254 ", "255.255.255.255"]) {
+    assert.equal(isValidIpv4(ip), true, ip);
+  }
+  for (const ip of ["256.0.0.1", "1.2.3", "1.2.3.4.5", ".2.3.4", "1.2.03.4", "1.2. 3.4",
+    "1.2.3.-1", "1.2.3.1e1", "localhost", "::1", "1.2.3.4/24"]) {
+    assert.equal(isValidIpv4(ip), false, ip);
+  }
+});
+
+test("port clamps integers and uses a valid fallback for malformed values", () => {
+  for (const [input, expected] of [[1, 1], [" 007 ", 7], [0, 1], [-8, 1], ["65535", 65535], [90000, 65535]]) {
+    assert.equal(parsePort(input), expected);
+  }
+  for (const input of ["", "  ", "9oops", "0x09", "1e3", 1.2, Infinity, NaN, null, undefined]) {
+    assert.equal(parsePort(input), 9);
+    assert.equal(parsePort(input, 123), 123);
+  }
+});
+
+test("API implements every route, query, method and request body", async () => {
+  const calls = [];
+  const api = createApiClient({ fetch: async (url, { method, body, headers }) => {
+    assert.equal(headers["Content-Type"], body ? "application/json" : undefined);
+    assert.equal(headers.Authorization, undefined);
+    assert.equal(headers["X-API-Key"], undefined);
+    calls.push([method, url, body && JSON.parse(body)]);
+    return json({ ok: true });
+  } });
+  const wake = { mac: MAC, ip: device.ip, port: 7, device_id: null, device_name: "PC", repeat: 3 };
+  await api.health();
+  await api.setup("pass");
+  await api.login({ password: "secret" });
+  await api.login({ apiKey: "qw_login" });
+  await api.me();
+  await api.rotateKey();
+  await api.changePassword("old!", "new!");
+  await api.wake(wake);
+  await api.getDevices();
+  await api.createDevice(device);
+  await api.updateDevice("a/b", { name: "New" });
+  await api.deleteDevice("a/b");
+  await api.getLanDevices();
+  await api.getLanDevices(true);
+  await api.scanLan();
+  await api.getHistory();
+  await api.getHistory(10);
+  await api.clearHistory();
+  await api.getServerInfo();
+  await api.updateServerSettings(defaults);
+  assert.deepEqual(calls, [
+    ["GET", "/api/health", undefined],
+    ["POST", "/api/auth/setup", { password: "pass" }],
+    ["POST", "/api/auth/login", { password: "secret" }],
+    ["POST", "/api/auth/login", { api_key: "qw_login" }],
+    ["GET", "/api/auth/me", undefined],
+    ["POST", "/api/auth/rotate-key", undefined],
+    ["POST", "/api/auth/password", { current_password: "old!", new_password: "new!" }],
+    ["POST", "/api/wake", wake],
+    ["GET", "/api/devices", undefined],
+    ["POST", "/api/devices", device],
+    ["PUT", "/api/devices/a%2Fb", { name: "New" }],
+    ["DELETE", "/api/devices/a%2Fb", undefined],
+    ["GET", "/api/lan/devices?refresh=false", undefined],
+    ["GET", "/api/lan/devices?refresh=true", undefined],
+    ["POST", "/api/lan/scan", undefined],
+    ["GET", "/api/history?limit=50", undefined],
+    ["GET", "/api/history?limit=10", undefined],
+    ["DELETE", "/api/history", undefined],
+    ["GET", "/api/server/info", undefined],
+    ["PUT", "/api/server/settings", defaults],
+  ]);
+});
+
+test("API trims base URL, separates credentials, and preserves error status and code", async () => {
+  const fetch = async (url, { headers }) => {
+    assert.equal(url, REMOTE + "/api/auth/me");
+    assert.equal(headers["X-API-Key"], "qw_home");
+    assert.equal(headers.Authorization, undefined);
+    return denied();
+  };
+  await assert.rejects(createApiClient({ fetch, baseUrl: profile.url, apiKey: profile.apiKey }).me(),
+    { name: "Error", message: "登录凭据无效", status: 401, code: "UNAUTHORIZED" });
+  const api = createApiClient({ token: "signed", fetch: async (url, { headers }) => {
+    assert.equal(headers.Authorization, "Bearer signed");
+    assert.equal(headers["X-API-Key"], undefined);
+    return new Response("<html>proxy failure</html>", { status: 502 });
+  } });
+  await assert.rejects(api.getHistory(), { message: "HTTP 502", status: 502, code: "HTTP_ERROR" });
+  await assert.rejects(createApiClient({ fetch: async () => new Response("html") }).health(),
+    { status: 200, code: "INVALID_RESPONSE" });
+});
+
+function memoryStorage(initial = {}) {
+  const items = new Map(Object.entries(initial));
+  return {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => items.set(key, String(value)),
+    removeItem: (key) => items.delete(key),
+  };
+}
+
+// Simulate two independent servers; the local session must never reach the relay.
+function fixture({ initialized = true, storage = memoryStorage() } = {}) {
+  const calls = [];
+  const overrides = new Map();
+  const fetch = async (url, { headers, method, body }) => {
+    const remote = url.startsWith(REMOTE + "/");
+    const route = method + " " + url.replace(REMOTE, "");
+    const data = body && JSON.parse(body);
+    calls.push({ route, url, headers, data });
+    if (overrides.has(route)) return overrides.get(route)();
+    if (route === "GET /api/health") return json({ initialized, hostname: remote ? "relay" : "local" });
+    if (route === "POST /api/auth/setup" || route === "POST /api/auth/login") {
+      if (data.password === "wrong") return denied();
+      initialized = true;
+      return json({ token: "signed", api_key: "qw_local" });
+    }
+    if (remote ? headers["X-API-Key"] !== "qw_home" : headers.Authorization !== "Bearer signed") return denied();
+    switch (route) {
+      case "GET /api/auth/me": return json({ authenticated: true });
+      case "GET /api/server/info": return json({ hostname: "local", api_key: "qw_local", ...defaults });
+      case "GET /api/devices": return json({ devices: remote ? [{ ...device, id: "r1" }] : [] });
+      case "GET /api/lan/devices?refresh=false": return json({ devices: [], warning: null });
+      case "GET /api/history?limit=50": return json({ history: remote ? [{ id: "old" }] : [] });
+      case "POST /api/devices": return json({ device: { ...data, id: "d1" } }, 201);
+      case "PUT /api/devices/d1": return json({ device: { ...device, ...data, id: "d1" } });
+      case "DELETE /api/devices/d1": return json({ deleted: true, id: "d1" });
+      case "POST /api/lan/scan": return json({ devices: [{ mac: MAC, ip: device.ip, hostname: "desktop" }],
+        warning: "cache only" });
+      case "POST /api/wake": return json({ ok: true, packets_sent: 6, history_entry: {
+        ...data, id: "wake1", timestamp: "2026-01-01T00:00:00Z", message: "Sent 6", success: true,
+      } });
+      case "DELETE /api/history": return json({ cleared: true });
+      case "POST /api/auth/rotate-key": return json({ api_key: "qw_replaced" });
+      case "PUT /api/server/settings": return json({ ok: true, ...data });
+      case "POST /api/auth/password": return json({ ok: true });
+      default: throw new Error("Unexpected route " + route);
+    }
+  };
+  const create = () => createQuickWakeCore({ fetch, storage });
+  return { core: create(), storage, calls, overrides, create };
+}
+
+async function signedIn() {
+  const f = fixture({ storage: memoryStorage({ qw_session_token: "signed" }) });
+  await f.core.init();
+  assert.equal(f.core.getState().authenticated, true);
+  return f;
+}
+
+test("first setup → save → wake → relay → restore → logout", async () => {
+  const { core, storage, calls, create } = fixture({ initialized: false });
+  const state = core.getState;
+  const events = [];
+  const unsubscribe = core.subscribe((s) => events.push(s));
+  await core.init();
+  assert.equal(state().ready, true);
+  assert.equal(state().needsSetup, true);
+  assert.equal(state().authenticated, false);
+  assert.equal(calls.length, 1);
+  assert.equal(await core.setupPassword("1234"), true);
+  assert.equal(storage.getItem("qw_session_token"), "signed");
+  assert.equal(state().health.initialized, true);
+  assert.equal(state().needsSetup, false);
+  assert.equal(state().serverInfo.api_key, "qw_local");
+  assert.equal(state().draftPort, 7);
+  core.setDraft({ ...device, name: " PC ", mac: "aabb.ccdd.eeff" });
+  const saved = await core.saveCurrentDevice();
+  assert.deepEqual(saved, { ...device, id: "d1" });
+  assert.equal(state().selectedDeviceId, saved.id);
+  assert.equal(state().draftMac, MAC);
+  assert.equal(state().savedDevices.length, 1);
+  assert.equal(await core.wakeCurrent(), true);
+  assert.deepEqual(calls.at(-1).data, { device_id: "d1", device_name: "PC", mac: MAC, ip: device.ip, port: 7, repeat: 4 });
+  assert.equal(state().wakeStatus, "success");
+  assert.equal(state().wakeMessage, "Sent 6");
+  assert.equal(state().savedDevices[0].last_woken_at, state().history[0].timestamp);
+  assert.ok(events.some((s) => s.wakeStatus === "sending"));
+  assert.ok(calls.slice(2).every((c) => c.headers.Authorization === "Bearer signed" && !c.headers["X-API-Key"]));
+
+  const server = await core.saveRemoteServer(profile);
+  assert.equal(server.url, REMOTE);
+  assert.deepEqual(JSON.parse(storage.getItem("qw_remote_servers")), [server]);
+  const firstRemote = calls.length;
+  await core.selectRemoteServer(server.id);
+  assert.equal(storage.getItem("qw_active_server_id"), server.id);
+  assert.equal(storage.getItem("qw_mode"), "remote");
+  assert.equal(state().selectedDeviceId, null);
+  assert.equal(state().wakeStatus, "idle");
+  assert.equal(state().savedDevices[0].id, "r1");
+  assert.equal(state().history[0].id, "old");
+  await core.scanLan();
+  assert.equal(state().lanWarning, "cache only");
+  assert.ok(events.some((s) => s.scanningLan));
+  assert.equal(state().scanningLan, false);
+  core.selectLanDevice(state().lanDevices[0]);
+  assert.equal(state().selectedDeviceId, "r1");
+  assert.equal(await core.wakeCurrent(), true);
+  assert.equal(calls.at(-1).data.device_id, "r1");
+  assert.equal(state().history.length, 2);
+  await core.clearHistory();
+  assert.deepEqual(state().history, []);
+  assert.ok(calls.slice(firstRemote).every((c) => c.url.startsWith(REMOTE + "/api/") &&
+    c.headers["X-API-Key"] === "qw_home" && !c.headers.Authorization));
+
+  const restored = create();
+  await restored.init();
+  assert.equal(restored.getState().authenticated, true);
+  assert.equal(restored.getState().mode, "remote");
+  assert.equal(restored.getState().activeServerId, server.id);
+  assert.equal(restored.getState().savedDevices[0].id, "r1");
+  await restored.setMode("local");
+  assert.equal(restored.getState().savedDevices.length, 0);
+  assert.equal(storage.getItem("qw_mode"), "local");
+  unsubscribe();
+  const count = events.length;
+  core.logout();
+  assert.equal(events.length, count);
+  assert.equal(storage.getItem("qw_session_token"), null);
+  assert.equal(state().authenticated, false);
+  assert.equal(state().serverInfo, null);
+  assert.equal(state().draftMac, "");
+  assert.deepEqual(state().savedDevices, []);
+  assert.deepEqual(state().servers, [server]);
+});
+
+test("LAN drafts, validation, device updates, rename and delete stay in sync", async () => {
+  const { core, calls } = await signedIn();
+  const state = core.getState;
+  await core.scanLan();
+  core.selectLanDevice(state().lanDevices[0]);
+  assert.equal(state().draftName, "desktop");
+  assert.equal(state().selectedDeviceId, null);
+  const count = calls.length;
+  core.setDraft({ ip: "300.0.0.1" });
+  assert.equal(await core.saveCurrentDevice(), null);
+  assert.equal(state().toast.kind, "error");
+  core.dismissToast();
+  assert.equal(state().toast, null);
+  assert.equal(await core.wakeCurrent(), false);
+  assert.equal(calls.length, count);
+  core.setDraft(device);
+  await core.saveCurrentDevice();
+  assert.equal(state().lanDevices[0].saved_device_id, "d1");
+  core.setDraft({ port: "15", note: "edited" });
+  assert.equal((await core.saveCurrentDevice()).port, 15);
+  assert.equal(calls.at(-1).route, "PUT /api/devices/d1");
+  assert.equal(state().savedDevices.length, 1);
+  assert.equal(state().draftNote, "edited");
+  core.newBlankDevice();
+  assert.equal(state().selectedDeviceId, null);
+  core.selectDevice(state().savedDevices[0]);
+  assert.equal((await core.renameDevice("d1", "Office")).name, "Office");
+  assert.equal(state().draftName, "Office");
+  assert.equal(await core.deleteDevice("d1"), true);
+  assert.equal(state().lanDevices[0].saved_device_id, null);
+  assert.equal(state().draftMac, "");
+  assert.deepEqual(state().savedDevices, []);
+});
+
+test("wake status timer cancels on retry, resets after success/error, and never holds Node open", async (t) => {
+  const { core, calls, overrides } = await signedIn();
+  const timers = [];
+  t.mock.method(globalThis, "setTimeout", (callback, delay) => {
+    const timer = { callback, delay, unref() { this.unrefed = true; } };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, "clearTimeout", (timer) => { if (timer) timer.cancelled = true; });
+  assert.equal(await core.wakeCurrent(), false);
+  assert.equal(core.getState().wakeStatus, "error");
+  const waking = core.wakeDevice({ ...device, ip: "" });
+  assert.equal(await core.wakeDevice(device), false);
+  assert.equal(await waking, true);
+  assert.equal("ip" in calls.at(-1).data, false);
+  assert.equal(timers[0].cancelled, true);
+  assert.equal(timers[1].delay, 3000);
+  assert.equal(timers[1].unrefed, true);
+  timers[1].callback();
+  assert.equal(core.getState().wakeStatus, "idle");
+  overrides.set("POST /api/wake", () => json({ error: { message: "Send failed" } }, 500));
+  assert.equal(await core.wakeDevice(device), false);
+  assert.equal(core.getState().wakeMessage, "Send failed");
+  timers[2].callback();
+  assert.equal(core.getState().wakeStatus, "idle");
+  assert.equal(core.getState().wakeMessage, "");
+});
+
+test("remote validation, profile edits and deletion never fall back to a local wake", async () => {
+  const { core, storage, calls, overrides } = await signedIn();
+  const count = calls.length;
+  await core.setMode("remote");
+  assert.equal(await core.wakeDevice(device), false);
+  assert.equal((await core.testRemoteServer("file:///bad", "key")).ok, false);
+  assert.equal(calls.length, count);
+  assert.equal((await core.testRemoteServer(REMOTE, "bad")).ok, false);
+  assert.equal((await core.testRemoteServer(REMOTE, profile.apiKey)).hostname, "relay");
+  const server = await core.saveRemoteServer(profile);
+  await core.saveRemoteServer({ ...server, name: "New" });
+  assert.equal(core.getState().servers.length, 1);
+  assert.equal(core.getState().servers[0].name, "New");
+  overrides.set("POST /api/wake", denied);
+  assert.equal(await core.wakeDevice(device), false);
+  assert.equal(core.getState().authenticated, true);
+  assert.equal(storage.getItem("qw_session_token"), "signed");
+  core.deleteRemoteServer(server.id);
+  assert.equal(storage.getItem("qw_active_server_id"), null);
+  assert.deepEqual(core.getState().savedDevices, []);
+  const after = calls.length;
+  assert.equal(await core.wakeDevice(device), false);
+  assert.equal(calls.length, after);
+});
+
+test("local login errors and expired tokens show login; password and API key both work", async () => {
+  const storage = memoryStorage({ qw_session_token: "expired" });
+  const { core, overrides, calls } = fixture({ storage });
+  await core.init();
+  assert.equal(core.getState().ready, true);
+  assert.equal(core.getState().health.hostname, "local");
+  assert.equal(core.getState().authenticated, false);
+  assert.equal(storage.getItem("qw_session_token"), null);
+  assert.equal(await core.login({ password: "wrong" }), false);
+  assert.equal(core.getState().authError, "登录凭据无效");
+  assert.equal(await core.login({ apiKey: "qw_local" }), true);
+  assert.equal(core.getState().authError, null);
+  overrides.set("GET /api/history?limit=50", denied);
+  await core.refreshAll();
+  assert.equal(storage.getItem("qw_session_token"), null);
+  assert.equal(core.getState().authenticated, false);
+  assert.equal(core.getState().serverInfo, null);
+  assert.equal(core.getState().loading, false);
+  overrides.clear();
+  assert.equal(await core.login({ password: "pass" }), true);
+  assert.equal(await core.rotateApiKey(), "qw_replaced");
+  assert.equal(core.getState().serverInfo.api_key, "qw_replaced");
+  assert.equal(await core.updateServerSettings({ ...defaults, default_port: 11 }), true);
+  assert.equal(core.getState().draftPort, 11);
+  assert.equal(core.getState().serverInfo.default_port, 11);
+  await core.saveRemoteServer(profile);
+  await core.setMode("remote");
+  assert.equal(await core.updatePassword("pass", "new!"), true);
+  assert.equal(calls.at(-1).url, "/api/auth/password");
+  assert.equal(calls.at(-1).headers.Authorization, "Bearer signed");
+  assert.equal(storage.getItem("qw_session_token"), null);
+});
+
+test("late replies cannot cross a mode switch or resurrect a logged-out session", async () => {
+  const { core, storage, overrides } = await signedIn();
+  const scan = Promise.withResolvers();
+  overrides.set("POST /api/lan/scan", () => scan.promise);
+  const scanning = core.scanLan();
+  await core.saveRemoteServer(profile);
+  await core.setMode("remote");
+  scan.resolve(json({ devices: [device], warning: "stale" }));
+  await scanning;
+  assert.deepEqual(core.getState().lanDevices, []);
+  assert.equal(core.getState().lanWarning, null);
+  const wake = Promise.withResolvers();
+  overrides.set("POST /api/wake", () => wake.promise);
+  const waking = core.wakeDevice(device);
+  core.logout();
+  wake.resolve(json({ ok: true, history_entry: { id: "too-late" } }));
+  assert.equal(await waking, false);
+  assert.deepEqual(core.getState().history, []);
+  assert.equal(core.getState().wakeStatus, "idle");
+  const login = Promise.withResolvers();
+  overrides.set("POST /api/auth/login", () => login.promise);
+  const loggingIn = core.login({ password: "pass" });
+  core.logout();
+  login.resolve(json({ token: "signed" }));
+  assert.equal(await loggingIn, false);
+  assert.equal(storage.getItem("qw_session_token"), null);
+});
+
+test("corrupt or inaccessible storage does not prevent in-memory operation", async () => {
+  for (const storage of [memoryStorage({ qw_remote_servers: "{", qw_mode: "bad" }), {
+    getItem() { throw new Error("blocked"); },
+    setItem() { throw new Error("full"); },
+    removeItem() { throw new Error("blocked"); },
+  }]) {
+    const { core } = fixture({ storage });
+    await core.init();
+    assert.equal(core.getState().mode, "local");
+    assert.deepEqual(core.getState().servers, []);
+    assert.equal(await core.login({ password: "pass" }), true);
+    assert.equal(await core.wakeDevice(device), true);
+    core.logout();
+    assert.equal(core.getState().authenticated, false);
+  }
+});

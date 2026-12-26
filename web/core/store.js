@@ -1,0 +1,400 @@
+(function (root) {
+  "use strict";
+
+  const commonJS = typeof module !== "undefined";
+  const { normalizeMac, isValidIpv4, parsePort } = commonJS ? require("./validators.js") : root.QuickWakeValidators;
+  const createApiClient = commonJS ? require("./api.js") : root.QuickWakeApi;
+  const TOKEN = "qw_session_token";
+  const SERVERS = "qw_remote_servers";
+  const ACTIVE = "qw_active_server_id";
+  const MODE = "qw_mode";
+
+  function serverUrl(raw) {
+    const url = new URL(raw.trim());
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || /[?#]/.test(url.href)) {
+      throw new Error("请输入有效的 HTTP 或 HTTPS 服务端地址");
+    }
+    return url.href.replace(/\/+$/, "");
+  }
+
+  function blankDraft(port) {
+    return { selectedDeviceId: null, draftName: "", draftMac: "", draftIp: "", draftPort: port, draftNote: "" };
+  }
+
+  function emptyTarget(port) {
+    return {
+      ...blankDraft(port), savedDevices: [], lanDevices: [], history: [], lanWarning: null,
+      wakeStatus: "idle", wakeMessage: "", scanningLan: false, loading: false, toast: null,
+    };
+  }
+
+  function createQuickWakeCore(options = {}) {
+    const client = (config) => createApiClient({ fetch: options.fetch, ...config });
+    const publicApi = client({});
+    const listeners = new Set();
+    let storage;
+    try { storage = options.storage ?? options.localStorage ?? root.localStorage; } catch { /* unavailable */ }
+    function read(key) {
+      try { return storage?.getItem(key) ?? null; } catch { return null; }
+    }
+    function persist(key, value) {
+      try {
+        if (value == null) storage?.removeItem(key);
+        else storage?.setItem(key, value);
+      } catch { /* Keep the live session usable when storage is blocked or full. */ }
+    }
+
+    const servers = [];
+    try {
+      const profiles = JSON.parse(read(SERVERS));
+      if (Array.isArray(profiles)) {
+        for (const p of profiles) {
+          if (![p?.id, p?.name, p?.url, p?.apiKey].every((s) => typeof s === "string" && s.trim())) continue;
+          try { servers.push({ id: p.id, name: p.name, url: serverUrl(p.url), apiKey: p.apiKey }); }
+          catch { /* Skip an invalid stored URL without dropping the other profiles. */ }
+        }
+      }
+    } catch { /* Ignore corrupt JSON. */ }
+    const activeId = read(ACTIVE);
+    let state = {
+      ready: false, health: null, authenticated: false, needsSetup: false, authError: null, serverInfo: null,
+      mode: read(MODE) === "remote" ? "remote" : "local", servers,
+      activeServerId: servers.find((s) => s.id === activeId)?.id ?? servers[0]?.id ?? null,
+      ...emptyTarget(9),
+    };
+    let token = read(TOKEN);
+    let admin = null;
+    let target = null;
+    let authAttempt = 0;
+    let toastId = 0;
+    let wakeTimer;
+
+    function subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    }
+    function patch(changes) {
+      state = { ...state, ...changes };
+      for (const listener of listeners) listener(state);
+    }
+    function toast(text, kind = "success") {
+      patch({ toast: { id: ++toastId, text, kind } });
+    }
+    function defaultPort() {
+      return parsePort(state.serverInfo?.default_port);
+    }
+    function logout(authError = null) {
+      ++authAttempt;
+      clearTimeout(wakeTimer);
+      token = admin = target = null;
+      persist(TOKEN, null);
+      patch({ ...emptyTarget(9), ready: true, authenticated: false, serverInfo: null, authError });
+    }
+
+    // Only the local session can administer this server. Each new route gets its
+    // own client identity so old replies (even a 401) cannot affect a new route.
+    async function perform(api, request, commit, fallback, onError) {
+      if (!api) {
+        const message = state.authenticated ? "请先添加或选择远程服务端" : "请先登录";
+        if (onError) onError(message);
+        else toast(message, "error");
+        return fallback;
+      }
+      try {
+        const result = await request(api);
+        if (api !== target && api !== admin) return fallback;
+        return commit(result);
+      } catch (error) {
+        if (api !== target && api !== admin) return fallback;
+        if (error.status === 401 && (api === admin || state.mode === "local")) logout(error.message);
+        else if (onError) onError(error.message);
+        else toast(error.message, "error");
+        return fallback;
+      }
+    }
+
+    async function authenticate(credentials) {
+      const attempt = ++authAttempt;
+      patch({ authError: null, loading: true });
+      try {
+        let health = state.health;
+        if (!credentials) {
+          health = await publicApi.health();
+          if (attempt !== authAttempt) return false;
+          // Keep the local hostname available to the login prompt even if /me rejects a stale session.
+          patch({ health, needsSetup: !health.initialized });
+          if (!health.initialized || !token) {
+            if (!health.initialized) {
+              token = null;
+              persist(TOKEN, null);
+            }
+            patch({ ready: true, loading: false });
+            return false;
+          }
+          const me = await client({ token }).me();
+          if (attempt !== authAttempt) return false;
+          if (!me.authenticated) throw Object.assign(new Error("请重新登录"), { status: 401 });
+        } else {
+          const session = await credentials();
+          if (attempt !== authAttempt) return false;
+          if (!session.token) throw new Error("服务端未返回登录凭据");
+          token = session.token;
+          persist(TOKEN, token);
+          health = { ...health, initialized: true };
+        }
+        admin = client({ token });
+        patch({ health, ready: true, needsSetup: false, authenticated: true });
+        await routeTo(state.mode, state.activeServerId);
+        return attempt === authAttempt && state.authenticated;
+      } catch (error) {
+        if (attempt !== authAttempt) return false;
+        if (error.status === 401) logout(error.message);
+        else patch({ ready: true, loading: false, authError: error.message,
+          needsSetup: state.needsSetup && error.code !== "SETUP_ALREADY_DONE" });
+        return false;
+      }
+    }
+
+    async function routeTo(mode, activeServerId) {
+      clearTimeout(wakeTimer);
+      const profile = state.servers.find((s) => s.id === activeServerId);
+      target = null;
+      if (admin && mode === "local") target = client({ token });
+      if (admin && mode === "remote" && profile) {
+        target = client({ baseUrl: profile.url, apiKey: profile.apiKey });
+      }
+      persist(MODE, mode);
+      persist(ACTIVE, activeServerId);
+      patch({ ...emptyTarget(defaultPort()), mode, activeServerId });
+      await refreshAll();
+    }
+
+    function applyInfo(info) {
+      const useDefault = !state.selectedDeviceId && state.draftPort === defaultPort();
+      patch({ serverInfo: info, ...(useDefault ? { draftPort: parsePort(info.default_port) } : {}) });
+    }
+
+    async function refreshAll() {
+      if (!admin || state.loading) return;
+      const current = target;
+      const before = state;
+      patch({ loading: true });
+      const jobs = [];
+      if (state.mode === "local" || !state.serverInfo) {
+        jobs.push(perform(admin, (api) => api.getServerInfo(), (info) => {
+          if (state.serverInfo === before.serverInfo) applyInfo(info);
+        }));
+      }
+      if (current) {
+        // Do not overwrite edits, a wake, or an explicit scan completed during this refresh.
+        jobs.push(
+          perform(current, (api) => api.getDevices(), ({ devices }) => {
+            if (state.savedDevices === before.savedDevices) patch({ savedDevices: devices });
+          }),
+          perform(current, (api) => api.getLanDevices(), ({ devices, warning }) => {
+            if (state.lanDevices === before.lanDevices) patch({ lanDevices: devices, lanWarning: warning ?? null });
+          }),
+          perform(current, (api) => api.getHistory(), ({ history }) => {
+            if (state.history === before.history) patch({ history });
+          })
+        );
+      }
+      await Promise.all(jobs);
+      if (current === target) patch({ loading: false });
+    }
+
+    async function scanLan() {
+      if (state.scanningLan) return;
+      const current = target;
+      patch({ scanningLan: true });
+      await perform(current, (api) => api.scanLan(), ({ devices, warning }) => {
+        patch({ lanDevices: devices, lanWarning: warning ?? null });
+      });
+      if (current === target) patch({ scanningLan: false });
+    }
+
+    async function clearHistory() {
+      await perform(target, (api) => api.clearHistory(), () => {
+        patch({ history: [] });
+        toast("唤醒历史已清空");
+      });
+    }
+
+    function setDraft({ name, mac, ip, port, note, selectedDeviceId }) {
+      patch({
+        draftName: name ?? state.draftName, draftMac: mac ?? state.draftMac,
+        draftIp: ip ?? state.draftIp, draftNote: note ?? state.draftNote,
+        draftPort: port === undefined ? state.draftPort : parsePort(port, defaultPort()),
+        selectedDeviceId: selectedDeviceId === undefined ? state.selectedDeviceId : selectedDeviceId,
+      });
+    }
+    function currentDevice() {
+      return { id: state.selectedDeviceId, name: state.draftName, mac: state.draftMac,
+        ip: state.draftIp, port: state.draftPort, note: state.draftNote };
+    }
+    function selectDevice(device) {
+      setDraft({ selectedDeviceId: device.id ?? null, name: device.name || "",
+        mac: normalizeMac(device.mac), ip: device.ip || "", port: device.port ?? defaultPort(),
+        note: device.note || "" });
+    }
+    function selectLanDevice(device) {
+      const mac = normalizeMac(device.mac);
+      const saved = state.savedDevices.find((d) => d.id === device.saved_device_id || d.mac === mac);
+      selectDevice({ ...saved, mac, ip: device.ip, name: saved?.name || device.hostname || device.ip });
+    }
+    function newBlankDevice() {
+      patch(blankDraft(defaultPort()));
+    }
+    function validatedDevice(device) {
+      const mac = normalizeMac(device.mac);
+      const ip = (device.ip ?? "").trim();
+      if (!mac) throw new Error("请输入有效的 MAC 地址");
+      if (!isValidIpv4(ip)) throw new Error("请输入有效的 IPv4 地址");
+      return { mac, ip, name: device.name?.trim() || mac, port: parsePort(device.port, defaultPort()) };
+    }
+    function replaceDevices(savedDevices) {
+      const byMac = new Map(savedDevices.map((d) => [d.mac, d.id]));
+      const lanDevices = state.lanDevices.map((d) => ({ ...d, saved_device_id: byMac.get(d.mac) ?? null }));
+      patch({ savedDevices, lanDevices });
+    }
+    function saveCurrentDevice() {
+      const draft = currentDevice();
+      return perform(target, (api) => {
+        const payload = { ...validatedDevice(draft), note: draft.note };
+        return draft.id ? api.updateDevice(draft.id, payload) : api.createDevice({ ...payload, favorite: false });
+      }, ({ device }) => {
+        replaceDevices([device, ...state.savedDevices.filter((d) => d.id !== device.id)]);
+        const now = currentDevice();
+        if (Object.keys(draft).every((key) => draft[key] === now[key])) selectDevice(device);
+        toast("设备已保存");
+        return device;
+      }, null);
+    }
+    function renameDevice(id, name) {
+      return perform(target, (api) => api.updateDevice(id, { name: name.trim() }), ({ device }) => {
+        patch({ savedDevices: state.savedDevices.map((d) => d.id === id ? device : d) });
+        if (state.selectedDeviceId === id) setDraft({ name: device.name });
+        toast("设备已重命名");
+        return device;
+      }, null);
+    }
+    function deleteDevice(id) {
+      return perform(target, (api) => api.deleteDevice(id), () => {
+        replaceDevices(state.savedDevices.filter((d) => d.id !== id));
+        if (state.selectedDeviceId === id) newBlankDevice();
+        toast("设备已删除");
+        return true;
+      }, false);
+    }
+
+    function finishWake(wakeStatus, wakeMessage) {
+      patch({ wakeStatus, wakeMessage });
+      wakeTimer = setTimeout(() => patch({ wakeStatus: "idle", wakeMessage: "" }), 3000);
+      wakeTimer.unref?.();
+    }
+    async function wakeDevice(device) {
+      if (state.wakeStatus === "sending") return false;
+      clearTimeout(wakeTimer);
+      patch({ wakeStatus: "sending", wakeMessage: "正在发送魔术包…" });
+      return perform(target, (api) => {
+        const { name, mac, ip, port } = validatedDevice(device);
+        // Omit unspecified remote defaults so the relay applies its own settings.
+        return api.wake({ mac, ip: ip || undefined, port, device_id: device.id ?? null, device_name: name,
+          repeat: state.mode === "local" ? state.serverInfo?.default_repeat ?? 3 : undefined });
+      }, ({ history_entry: entry, packets_sent }) => {
+        if (entry) {
+          const savedDevices = state.savedDevices.map((d) =>
+            (entry.device_id ? d.id === entry.device_id : d.mac === entry.mac)
+              ? { ...d, last_woken_at: entry.timestamp } : d);
+          patch({ savedDevices, history: [entry, ...state.history.filter((h) => h.id !== entry.id)].slice(0, 50) });
+        }
+        finishWake("success", entry?.message || "已发送 " + packets_sent + " 个魔术包");
+        return true;
+      }, false, (message) => finishWake("error", message));
+    }
+
+    async function saveRemoteServer({ id, name, url, apiKey }) {
+      let profile;
+      try {
+        if (!apiKey.trim()) throw new Error("请输入 API Key");
+        const base = serverUrl(url);
+        profile = { id: id || root.crypto?.randomUUID?.() || String(Date.now()) + "-" + Math.random(),
+          name: name.trim() || base, url: base, apiKey: apiKey.trim() };
+      } catch (error) {
+        toast(error.message, "error");
+        return null;
+      }
+      const servers = [...state.servers.filter((s) => s.id !== profile.id), profile];
+      persist(SERVERS, JSON.stringify(servers));
+      persist(ACTIVE, profile.id);
+      patch({ servers, activeServerId: profile.id });
+      if (state.mode === "remote") await routeTo("remote", profile.id);
+      toast("远程服务端已保存");
+      return profile;
+    }
+    function deleteRemoteServer(id) {
+      const servers = state.servers.filter((s) => s.id !== id);
+      const activeServerId = id === state.activeServerId ? servers[0]?.id ?? null : state.activeServerId;
+      const reconnect = id === state.activeServerId && state.mode === "remote";
+      persist(SERVERS, JSON.stringify(servers));
+      persist(ACTIVE, activeServerId);
+      patch({ servers, activeServerId });
+      if (reconnect) void routeTo("remote", activeServerId);
+    }
+    async function selectRemoteServer(id) {
+      if (!state.servers.some((s) => s.id === id)) return toast("找不到远程服务端", "error");
+      await routeTo("remote", id);
+    }
+    async function testRemoteServer(url, apiKey) {
+      try {
+        if (!apiKey.trim()) throw new Error("请输入 API Key");
+        const remote = client({ baseUrl: serverUrl(url), apiKey: apiKey.trim() });
+        const { hostname } = await remote.health();
+        if (!(await remote.me()).authenticated) throw new Error("远程服务端认证失败");
+        return { ok: true, hostname, message: "连接成功：" + hostname };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    }
+    function rotateApiKey() {
+      return perform(admin, (api) => api.rotateKey(), ({ api_key }) => {
+        patch({ serverInfo: { ...state.serverInfo, api_key } });
+        toast("API Key 已重置");
+        return api_key;
+      }, null);
+    }
+    function updatePassword(currentPassword, newPassword) {
+      return perform(admin, (api) => api.changePassword(currentPassword, newPassword), () => {
+        // Changing the password rotates the signing secret and invalidates all sessions.
+        logout();
+        toast("密码已更新，请重新登录", "info");
+        return true;
+      }, false);
+    }
+    function updateServerSettings(settings) {
+      return perform(admin, (api) => api.updateServerSettings(settings), ({ ok, ...defaults }) => {
+        applyInfo({ ...state.serverInfo, ...defaults });
+        toast("默认唤醒参数已保存");
+        return ok;
+      }, false);
+    }
+    return {
+      subscribe, getState: () => state,
+      async init() { await authenticate(); },
+      setupPassword: (password) => authenticate(() => publicApi.setup(password)),
+      login: (credentials) => authenticate(() => publicApi.login(credentials)),
+      logout: () => logout(),
+      async setMode(mode) {
+        if (mode !== "local" && mode !== "remote") return;
+        if (mode !== state.mode) await routeTo(mode, state.activeServerId);
+      },
+      setDraft, selectDevice, selectLanDevice, newBlankDevice, saveCurrentDevice, renameDevice, deleteDevice,
+      wakeCurrent: () => wakeDevice(currentDevice()), wakeDevice, refreshAll, scanLan, clearHistory,
+      saveRemoteServer, deleteRemoteServer, selectRemoteServer, testRemoteServer,
+      rotateApiKey, updatePassword, updateServerSettings, dismissToast: () => patch({ toast: null }),
+    };
+  }
+
+  root.QuickWakeCore = createQuickWakeCore();
+  if (commonJS) module.exports.createQuickWakeCore = createQuickWakeCore;
+})(globalThis);

@@ -1,0 +1,82 @@
+import SwiftUI
+
+struct ServerEditorSheet: View {
+    @EnvironmentObject var vm: AppViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    let initial: ServerProfile?
+
+    @State private var name = ""
+    @State private var baseUrl = ""
+    @State private var apiKey = ""
+    @State private var testMessage: String? = nil
+    @State private var testOk = false
+    @State private var testing = false
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 14) {
+                FlatInputField(label: "名称", placeholder: "家庭服务器 / NAS", text: $name)
+                FlatInputField(label: "服务端地址 (FRP / 公网 IP)", placeholder: "http://1.2.3.4:18787", text: $baseUrl, mono: true)
+                FlatInputField(label: "API Key", placeholder: "qw_...", text: $apiKey, mono: true)
+
+                if let msg = testMessage {
+                    Text(msg)
+                        .font(.system(size: 13))
+                        .foregroundColor(testOk ? Ink.green : Ink.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background((testOk ? Ink.green : Ink.danger).opacity(0.1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+
+                HStack {
+                    Button(testing ? "测试中..." : "测试连接") {
+                        testing = true
+                        vm.testServer(baseUrl: baseUrl, apiKey: apiKey) { ok, msg in
+                            testing = false
+                            testOk = ok
+                            testMessage = msg
+                        }
+                    }
+                    .disabled(testing || baseUrl.isEmpty)
+
+                    Spacer()
+
+                    Button("保存") {
+                        vm.upsertServer(
+                            id: initial?.id,
+                            name: name.isEmpty ? "我的服务端" : name,
+                            baseUrl: baseUrl,
+                            apiKey: apiKey
+                        )
+                        dismiss()
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Ink.blue)
+                    .clipShape(Capsule())
+                    .disabled(baseUrl.isEmpty || apiKey.isEmpty)
+                }
+                Spacer()
+            }
+            .padding(20)
+            .navigationTitle(initial == nil ? "添加服务端" : "编辑服务端")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+        .onAppear {
+            if let s = initial {
+                name = s.name
+                baseUrl = s.baseUrl
+                apiKey = s.apiKey
+            }
+        }
+    }
+}

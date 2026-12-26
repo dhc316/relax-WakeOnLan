@@ -1,0 +1,23 @@
+[Unit]
+Description=QuickWake Wake-on-LAN server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=quickwake
+WorkingDirectory=/opt/quickwake
+Environment=WOL_PLATFORM=linux WOL_DATA_DIR=/var/lib/quickwake WOL_TRUST_PROXY=false
+EnvironmentFile=-/etc/quickwake.env
+ExecStart=/opt/quickwake/.venv/bin/python -B -m server.main
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

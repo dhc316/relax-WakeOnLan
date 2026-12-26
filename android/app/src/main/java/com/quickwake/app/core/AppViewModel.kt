@@ -1,0 +1,313 @@
+package com.quickwake.app.core
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import java.util.UUID
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class AppViewModel internal constructor(
+    application: Application,
+    private val storage: LocalStorage,
+    private val wol: WolSender,
+    private val api: ServerApiClient
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, LocalStorage(application), WolSender(), ServerApiClient())
+
+    private val state = MutableStateFlow(storage.load())
+    val uiState: StateFlow<AppUiState> = state.asStateFlow()
+    private val current get() = state.value
+    private var refreshJob: Job? = null
+    private var resetJob: Job? = null
+
+    init {
+        if (current.mode == WakeMode.SERVER && current.activeServer != null) refreshServerData()
+    }
+
+    // All mutations, including network continuations, run on the ViewModel's main dispatcher.
+    private fun persist(next: AppUiState) {
+        state.value = next
+        storage.save(next)
+    }
+
+    private fun toast(message: String?) {
+        state.value = current.copy(toastMessage = message)
+    }
+
+    fun clearToast() = toast(null)
+
+    fun setMode(mode: WakeMode) {
+        if (mode != current.mode) {
+            val blank = current.draftMac.isBlank() && current.draftName.isBlank()
+            val next = current.copy(mode = mode, selectedDeviceId = null)
+            persist(if (blank) next.blankDraft() else next)
+        }
+        if (mode == WakeMode.SERVER) refreshServerData()
+    }
+
+    fun updateDraftName(value: String) { state.value = current.copy(draftName = value) }
+    fun updateDraftMac(value: String) { state.value = current.copy(draftMac = MacUtils.formatInput(value)) }
+    fun updateDraftIp(value: String) { state.value = current.copy(draftIp = value.trim()) }
+    fun updateDraftPort(value: String) { state.value = current.copy(draftPort = value.trim()) }
+
+    private fun AppUiState.blankDraft(): AppUiState {
+        val defaults = if (mode == WakeMode.DIRECT) directSettings else DirectWolSettings()
+        return copy(selectedDeviceId = null, draftName = "", draftMac = "",
+            draftIp = defaults.defaultBroadcast, draftPort = defaults.defaultPort.toString())
+    }
+
+    fun createNewBlankDraft() { state.value = current.blankDraft() }
+
+    fun selectSavedDevice(device: SavedDevice) {
+        val next = current.copy(
+            mode = if (device.source == "server") WakeMode.SERVER else current.mode,
+            selectedDeviceId = device.id, draftName = device.name, draftMac = device.mac,
+            draftIp = device.ip, draftPort = device.port.toString()
+        )
+        if (next.mode != current.mode) persist(next) else state.value = next
+    }
+
+    fun selectOnlineDevice(device: OnlineLanDevice) {
+        val saved = current.serverDevices.find { it.id == device.savedDeviceId }
+        persist(current.copy(
+            mode = WakeMode.SERVER, selectedDeviceId = device.savedDeviceId,
+            draftName = saved?.name ?: device.hostname.ifBlank { device.ip },
+            draftMac = device.mac, draftIp = device.ip, draftPort = saved?.port?.toString() ?: "9"
+        ))
+    }
+
+    private fun validate(mac: String, ip: String, port: Int): String? = when {
+        !MacUtils.isValid(mac) -> "请输入有效的 MAC 地址"
+        ip.isNotEmpty() && !MacUtils.isValidIpv4(ip) -> "请输入有效的 IPv4 地址"
+        port !in 1..65535 -> "端口必须在 1–65535 之间"
+        else -> null
+    }
+
+    fun saveCurrentDraft() {
+        val draft = current
+        val port = draft.draftPort.toIntOrNull() ?: 0
+        validate(draft.draftMac, draft.draftIp, port)?.let { return toast(it) }
+        val mac = MacUtils.normalize(draft.draftMac) ?: return
+        val remote = draft.mode == WakeMode.SERVER
+        val devices = if (remote) draft.serverDevices else draft.savedDevices
+        val existing = devices.find { it.id == draft.selectedDeviceId }
+            ?: devices.find { it.mac == mac }
+        val name = draft.draftName.trim().ifEmpty { mac }
+        val ip = if (remote) draft.draftIp else draft.draftIp.ifBlank { draft.directSettings.defaultBroadcast }
+        val device = existing?.copy(name = name, mac = mac, ip = ip, port = port)
+            ?: SavedDevice(if (remote) "" else newId(), name, mac, ip, port)
+        if (!remote) {
+            persist(draft.copy(savedDevices = devices.upsert(device), selectedDeviceId = device.id,
+                draftName = name, draftIp = ip, toastMessage = "设备已保存"))
+            return
+        }
+        val server = draft.activeServer ?: return toast("请先配置服务端")
+        editRemote(server, { api.saveDevice(server, device) }) { saved ->
+            val unchanged = current.mode == draft.mode && current.selectedDeviceId == draft.selectedDeviceId &&
+                current.draftMac == draft.draftMac && current.draftName == draft.draftName &&
+                current.draftIp == draft.draftIp && current.draftPort == draft.draftPort
+            state.value = current.copy(serverDevices = current.serverDevices.upsert(saved), toastMessage = "设备已保存")
+            if (unchanged) selectSavedDevice(saved)
+        }
+    }
+
+    private fun List<SavedDevice>.upsert(device: SavedDevice) =
+        if (any { it.id == device.id }) map { if (it.id == device.id) device else it } else listOf(device) + this
+
+    fun renameSavedDevice(deviceId: String, newName: String) {
+        val name = newName.trim()
+        if (name.isEmpty()) return toast("设备名称不能为空")
+        fun renamed(device: SavedDevice): AppUiState = current.copy(
+            draftName = if (current.selectedDeviceId == deviceId) device.name else current.draftName,
+            toastMessage = "设备已重命名"
+        )
+        val local = current.savedDevices.find { it.id == deviceId }
+        if (local != null) {
+            val device = local.copy(name = name)
+            persist(renamed(device).copy(savedDevices = current.savedDevices.upsert(device)))
+            return
+        }
+        val server = current.activeServer ?: return
+        val device = current.serverDevices.find { it.id == deviceId } ?: return
+        editRemote(server, { api.saveDevice(server, device.copy(name = name)) }) {
+            state.value = renamed(it).copy(serverDevices = current.serverDevices.upsert(it))
+        }
+    }
+
+    fun deleteSavedDevice(deviceId: String) {
+        fun deleted(): AppUiState {
+            val next = if (current.selectedDeviceId == deviceId) current.blankDraft() else current
+            return next.copy(toastMessage = "设备已删除")
+        }
+        if (current.savedDevices.any { it.id == deviceId }) {
+            persist(deleted().copy(savedDevices = current.savedDevices.filterNot { it.id == deviceId }))
+            return
+        }
+        val server = current.activeServer ?: return
+        if (current.serverDevices.none { it.id == deviceId }) return
+        editRemote(server, { api.deleteDevice(server, deviceId) }) {
+            state.value = deleted().copy(serverDevices = current.serverDevices.filterNot { it.id == deviceId })
+        }
+    }
+
+    private fun <T> editRemote(server: ServerProfile, operation: suspend () -> Result<T>, apply: (T) -> Unit) {
+        viewModelScope.launch {
+            val result = operation()
+            if (!isCurrent(server)) return@launch
+            result.onSuccess {
+                apply(it)
+                refreshServerData()
+            }.onFailure { toast(it.message ?: "设备操作失败") }
+        }
+    }
+
+    fun wakeCurrentTarget() {
+        val draft = current
+        wakeSpecific(draft.draftName, draft.draftMac, draft.draftIp, draft.draftPort.toIntOrNull() ?: 0,
+            draft.selectedDeviceId)
+    }
+
+    fun wakeSpecific(name: String, mac: String, ip: String, port: Int, deviceId: String? = null) {
+        val start = current
+        if (start.wakeState == WakeVisualState.SENDING) return
+        resetJob?.cancel()
+        val target = ip.trim()
+        validate(mac, target, port)?.let { return finishWake(false, it) }
+        val normalized = MacUtils.normalize(mac) ?: return
+        val label = name.trim().ifEmpty { normalized }
+        val server = if (start.mode == WakeMode.SERVER) {
+            start.activeServer ?: return finishWake(false, "请先配置服务端")
+        } else null
+        val settings = start.directSettings
+        val address = if (server == null) target.ifBlank { settings.defaultBroadcast } else target
+        state.value = start.copy(wakeState = WakeVisualState.SENDING, wakeStatusText = "正在发送唤醒信号")
+        viewModelScope.launch {
+            val outcome = if (server == null) {
+                wol.sendDirect(normalized, address, port, settings.repeatCount).map {
+                    "已发送 ${it.size * settings.repeatCount} 个魔术包"
+                }
+            } else {
+                val remoteId = start.serverDevices.find { it.id == deviceId && it.mac == normalized }?.id
+                api.wakeRemote(server, normalized, address, port, remoteId, label)
+            }
+            val message = outcome.getOrElse { it.message ?: "发送失败" }
+            val entry = WakeHistoryItem(newId(), label, normalized, address, port, start.mode,
+                server?.name, outcome.isSuccess, message, System.currentTimeMillis())
+            val devices = current.savedDevices.map {
+                if (outcome.isSuccess && it.mac == normalized) it.copy(lastWokenAt = entry.timestampMs) else it
+            }
+            persist(current.copy(savedDevices = devices, history = (listOf(entry) + current.history).take(HISTORY_LIMIT)))
+            finishWake(outcome.isSuccess, message)
+            if (server != null && isCurrent(server)) {
+                connection(server, outcome.exceptionOrNull())
+                if (outcome.isSuccess) refreshServerData()
+            }
+        }
+    }
+
+    private fun finishWake(success: Boolean, message: String) {
+        state.value = current.copy(wakeState = if (success) WakeVisualState.SUCCESS else WakeVisualState.ERROR,
+            wakeStatusText = message)
+        resetJob = viewModelScope.launch {
+            delay(2800)
+            state.value = current.copy(wakeState = WakeVisualState.IDLE, wakeStatusText = "点击一键唤醒")
+        }
+    }
+
+    fun clearHistory() = persist(current.copy(history = emptyList()))
+
+    fun upsertServer(id: String?, name: String, baseUrl: String, apiKey: String) {
+        val url = try { normalizeBaseUrl(baseUrl) } catch (e: IllegalArgumentException) { return toast(e.message) }
+        if (apiKey.isBlank()) return toast("请填写 API Key")
+        val profile = ServerProfile(id ?: newId(), name.trim().ifEmpty { "我的服务端" }, url, apiKey.trim())
+        val profiles = current.servers.filterNot { it.id == profile.id } + profile
+        activate(profiles, profile.id)
+    }
+
+    fun deleteServer(id: String) {
+        val profiles = current.servers.filterNot { it.id == id }
+        if (current.activeServer?.id == id) activate(profiles, profiles.firstOrNull()?.id)
+        else persist(current.copy(servers = profiles))
+    }
+
+    fun selectServer(id: String) {
+        if (current.servers.any { it.id == id }) activate(current.servers, id)
+    }
+
+    private fun activate(servers: List<ServerProfile>, id: String?) {
+        refreshJob?.cancel()
+        val previous = current
+        val next = previous.copy(
+            servers = servers, activeServerId = id, serverDevices = emptyList(), onlineLanDevices = emptyList(),
+            serverConnected = false, serverStatusText = "未连接服务端", isScanningLan = false, isRefreshingServer = false
+        )
+        val wasRemote = previous.serverDevices.any { it.id == previous.selectedDeviceId }
+        persist(if (wasRemote && previous.activeServer?.id != id) next.blankDraft() else next)
+        if (id != null) refreshServerData()
+    }
+
+    fun testServer(baseUrl: String, apiKey: String, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            api.testConnection(baseUrl, apiKey).fold(
+                onSuccess = { onResult(true, "连接成功：$it") },
+                onFailure = { onResult(false, it.message ?: "连接失败") }
+            )
+        }
+    }
+
+    // A late completion from a removed or edited profile must not populate another server's lists.
+    private fun isCurrent(server: ServerProfile): Boolean = current.activeServer?.let {
+        it.id == server.id && it.baseUrl == server.baseUrl && it.apiKey == server.apiKey
+    } == true
+
+    private fun connection(server: ServerProfile, failure: Throwable?) {
+        val connected = failure == null
+        val next = current.copy(
+            serverConnected = connected,
+            serverStatusText = if (connected) "已连接 ${server.name}" else failure?.message ?: "连接失败",
+            servers = current.servers.map { if (it.id == server.id) it.copy(lastConnectedOk = connected) else it }
+        )
+        if (next.servers != current.servers) persist(next) else state.value = next
+    }
+
+    fun refreshServerData(scanLan: Boolean = false) {
+        val server = current.activeServer ?: return toast("请先配置服务端")
+        refreshJob?.cancel()
+        state.value = current.copy(isRefreshingServer = true, isScanningLan = scanLan)
+        refreshJob = viewModelScope.launch {
+            val devices = api.fetchDevices(server)
+            if (!isCurrent(server)) return@launch
+            val lan = if (devices.isSuccess) api.fetchOnlineLanDevices(server, scanLan) else null
+            if (!isCurrent(server)) return@launch
+            val failure = devices.exceptionOrNull() ?: lan?.exceptionOrNull()
+            state.value = current.copy(
+                isRefreshingServer = false, isScanningLan = false,
+                serverDevices = devices.getOrNull() ?: current.serverDevices,
+                onlineLanDevices = lan?.getOrNull() ?: current.onlineLanDevices,
+                toastMessage = failure?.message ?: current.toastMessage
+            )
+            connection(server, failure)
+        }
+    }
+
+    fun updateDirectSettings(broadcast: String, port: Int, repeat: Int) {
+        if (!MacUtils.isValidIpv4(broadcast)) return toast("请输入有效的 IPv4 地址")
+        if (port !in 1..65535 || repeat !in 1..10) return toast("端口或连发包数超出范围")
+        val defaults = DirectWolSettings(broadcast.trim(), port, repeat)
+        val previous = current.directSettings
+        val useDefaults = current.mode == WakeMode.DIRECT && current.selectedDeviceId == null
+        persist(current.copy(
+            directSettings = defaults,
+            draftIp = if (useDefaults && current.draftIp == previous.defaultBroadcast) defaults.defaultBroadcast else current.draftIp,
+            draftPort = if (useDefaults && current.draftPort == previous.defaultPort.toString()) port.toString() else current.draftPort,
+            toastMessage = "参数已保存"
+        ))
+    }
+
+    private fun newId() = UUID.randomUUID().toString()
+}

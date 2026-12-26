@@ -1,0 +1,19 @@
+services:
+  quickwake:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    # Linux host mode enables real LAN L2 WoL broadcasts and ARP discovery.
+    # For bridge networking remove network_mode and uncomment ports instead.
+    # Adjust both ports if WOL_PORT changes; LAN discovery may be limited.
+    network_mode: host
+    # ports: ["8787:8787"]
+    volumes:
+      - ./data:/data
+    environment:
+      WOL_PORT: "${WOL_PORT:-8787}"
+      WOL_PASSWORD: "${WOL_PASSWORD:-}"
+      WOL_API_KEY: "${WOL_API_KEY:-}"
+      # Disable if clients can supply untrusted forwarding headers directly.
+      WOL_TRUST_PROXY: "${WOL_TRUST_PROXY:-true}"
+    restart: unless-stopped

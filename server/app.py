@@ -1,0 +1,202 @@
+"""QuickWake HTTP API and static WebUI host."""
+
+import socket
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+
+from . import __version__, scanner, wol
+from .auth import Auth, key_hint
+from .config import Config, get_lan_ips
+from .models import (APIError, ChangePassword, DeviceCreate, DeviceUpdate, Login,
+                     Settings, Setup, WakeRequest, error_envelope)
+from .storage import Store
+
+
+class WebFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        url = scope["path"]
+        if url == "/api" or url.startswith("/api/"):
+            raise HTTPException(404)
+        try:
+            return await super().get_response(path, scope)
+        except HTTPException as exc:
+            if exc.status_code != 404 or Path(path).suffix:
+                raise
+            return await super().get_response("index.html", scope)
+
+
+class QuickWakeCORS(CORSMiddleware):
+    def preflight_response(self, request_headers):
+        response = super().preflight_response(request_headers)
+        if response.status_code == 400:
+            return JSONResponse(error_envelope("UNAUTHORIZED", "CORS request denied"), 400)
+        return response
+
+
+def install_errors(app: FastAPI):
+    @app.exception_handler(APIError)
+    async def api_error(request, exc):
+        return JSONResponse(error_envelope(exc.code, str(exc)), exc.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        error = exc.errors()[0]
+        field = error["loc"][-1] if error["loc"] else "body"
+        if field == "mac":
+            code, message = "INVALID_MAC", "Invalid MAC address"
+        elif field in ("ip", "default_broadcast"):
+            code, message = "INVALID_IP", "Invalid IPv4 address"
+        else:
+            # Section 2.1 has no generic validation code. Preserve the 422
+            # status and field detail without adding a new wire-format value.
+            code, message = "INTERNAL_ERROR", f"{field}: {error['msg']}"
+        return JSONResponse(error_envelope(code, message), 422)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request, exc):
+        code = "NOT_FOUND" if exc.status_code in (404, 405) else "INTERNAL_ERROR"
+        return JSONResponse(error_envelope(code, str(exc.detail)), exc.status_code,
+                            headers=exc.headers)
+
+    @app.exception_handler(Exception)
+    async def internal_error(request, exc):
+        return JSONResponse(error_envelope("INTERNAL_ERROR", "Internal server error"), 500)
+
+
+def no_store(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+
+
+def create_app(config: Config | None = None) -> FastAPI:
+    config = config or Config.from_env()
+    store = Store(config.data_dir)
+    auth = Auth(store, config)
+    app = FastAPI(title="QuickWake", version=__version__, redirect_slashes=False,
+                  dependencies=[Depends(no_store)],
+                  docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.config = config
+    app.state.store = store
+    app.add_middleware(
+        QuickWakeCORS,
+        allow_origins=[o.strip() for o in config.allow_origins.split(",") if o.strip()],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Authorization", "X-API-Key", "Content-Type"],
+    )
+    install_errors(app)
+
+    @app.get("/api/health")
+    def health():
+        return {
+            "status": "ok", "app": "QuickWake", "version": __version__,
+            "platform": config.platform, "auth_required": True,
+            "initialized": store.auth_state() is not None,
+            "hostname": socket.gethostname(), "lan_ips": get_lan_ips(), "port": config.port,
+        }
+
+    @app.post("/api/auth/setup")
+    def setup(body: Setup):
+        return auth.setup(body.password)
+
+    @app.post("/api/auth/login")
+    def login(request: Request, body: Login):
+        return auth.login(request, body)
+
+    protected = APIRouter(prefix="/api", dependencies=[Depends(auth.require)])
+
+    @protected.get("/auth/me")
+    def me(auth_type: str = Depends(auth.require)):
+        return {"authenticated": True, "auth_type": auth_type,
+                "api_key_hint": key_hint(store.auth_state()["api_key"])}
+
+    @protected.post("/auth/rotate-key")
+    def rotate_key():
+        return auth.rotate_key()
+
+    @protected.post("/auth/password")
+    def password(body: ChangePassword):
+        auth.change_password(body)
+        return {"ok": True}
+
+    @protected.post("/wake")
+    def wake(body: WakeRequest):
+        defaults = store.settings()
+        if "port" not in body.model_fields_set:
+            body.port = defaults["default_port"]
+        if "repeat" not in body.model_fields_set:
+            body.repeat = defaults["default_repeat"]
+        if "ip" not in body.model_fields_set and defaults["default_broadcast"] != wol.BROADCAST:
+            body.ip = defaults["default_broadcast"]
+        try:
+            result = wol.send_wol(body.mac, body.ip, body.port, body.repeat,
+                                  get_lan_ips() if not body.ip else None)
+        except OSError as exc:
+            message = "Failed to send Wake-on-LAN packet"
+            store.record_wake(body, False, message)
+            raise APIError(500, "INTERNAL_ERROR", message) from exc
+        message = f"已通过服务端发送 {result['packets_sent']} 个魔术包"
+        entry = store.record_wake(body, True, message)
+        return {"ok": True, "mac": body.mac, **result, "history_entry": entry}
+
+    @protected.get("/devices")
+    def devices():
+        return {"devices": store.devices()}
+
+    @protected.post("/devices", status_code=201)
+    def add_device(body: DeviceCreate):
+        return {"device": store.create_device(body)}
+
+    @protected.put("/devices/{device_id}")
+    def edit_device(device_id: str, body: DeviceUpdate):
+        return {"device": store.update_device(device_id, body)}
+
+    @protected.delete("/devices/{device_id}")
+    def delete_device(device_id: str):
+        store.delete_device(device_id)
+        return {"deleted": True, "id": device_id}
+
+    async def discover(refresh: bool):
+        devices = await run_in_threadpool(store.devices)
+        ips = await run_in_threadpool(get_lan_ips) if refresh else []
+        return await scanner.scan_lan(config.platform, ips, devices, refresh)
+
+    @protected.get("/lan/devices")
+    async def lan_devices(refresh: bool = False):
+        return await discover(refresh)
+
+    @protected.post("/lan/scan")
+    async def scan():
+        return await discover(True)
+
+    @protected.get("/history")
+    def history(limit: int = Query(50, ge=1, le=2**63 - 1)):
+        return {"history": store.history(limit)}
+
+    @protected.delete("/history")
+    def clear_history():
+        store.clear_history()
+        return {"cleared": True}
+
+    @protected.get("/server/info")
+    def info():
+        return {
+            "hostname": socket.gethostname(), "platform": config.platform,
+            "host": config.host, "port": config.port,
+            "lan_urls": [f"http://{ip}:{config.port}" for ip in get_lan_ips()],
+            "api_key": store.auth_state()["api_key"], **store.settings(),
+        }
+
+    @protected.put("/server/settings")
+    def settings(body: Settings):
+        store.set_settings(body)
+        return {"ok": True, **body.model_dump()}
+
+    app.include_router(protected)
+    app.mount("/", WebFiles(directory=Path(__file__).resolve().parents[1] / "web", html=True))
+    return app

@@ -1,0 +1,1 @@
+"""QuickWake desktop launcher."""

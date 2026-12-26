@@ -1,0 +1,19 @@
+name: QuickWake
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  QuickWake:
+    type: application
+    platform: iOS
+    sources:
+      - Core
+      - UI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.quickwake.app
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - sdk: Network.framework

@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.QuickWake" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#E0E8FC</item>
+        <item name="android:navigationBarColor">#F4F1FA</item>
+        <item name="android:colorAccent">#526BC0</item>
+        <item name="android:windowBackground">#E7ECFC</item>
+    </style>
+</resources>
