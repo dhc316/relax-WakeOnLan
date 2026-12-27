@@ -46,16 +46,31 @@ object MacUtils {
 class WolSender(private val sender: ((DatagramPacket) -> Unit)? = null) {
     suspend fun sendDirect(
         mac: String, targetIp: String, port: Int = 9, repeat: Int = 3
+    ): Result<List<String>> = sendPackets(mac, targetIp, port, repeat).map { it.distinct() }
+
+    internal suspend fun sendPackets(
+        mac: String, targetIp: String, port: Int, repeat: Int
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         try {
             require(port in 1..65535) { "端口必须在 1–65535 之间" }
             require(repeat in 1..10) { "连发包数必须在 1–10 之间" }
             val bytes = MacUtils.buildMagicPacket(mac)
             val targets = MacUtils.deriveBroadcastTargets(targetIp)
+            val sent = mutableListOf<String>()
+            var failure: Exception? = null
             fun transmit(send: (DatagramPacket) -> Unit) {
                 for (ip in targets) {
-                    val packet = DatagramPacket(bytes, bytes.size, InetAddress.getByName(ip), port)
-                    repeat(repeat) { send(packet) }
+                    try {
+                        val packet = DatagramPacket(bytes, bytes.size, InetAddress.getByName(ip), port)
+                        repeat(repeat) {
+                            send(packet)
+                            sent.add(ip)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failure = e
+                    }
                 }
             }
             if (sender != null) {
@@ -66,7 +81,8 @@ class WolSender(private val sender: ((DatagramPacket) -> Unit)? = null) {
                     transmit(socket::send)
                 }
             }
-            Result.success(targets)
+            if (sent.isEmpty()) throw checkNotNull(failure)
+            Result.success(sent)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

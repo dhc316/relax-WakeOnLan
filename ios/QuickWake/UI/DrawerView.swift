@@ -90,6 +90,36 @@ struct DrawerView: View {
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(Ink.blue)
                         }
+                        if let warn = vm.lanWarning, !warn.isEmpty {
+                            Text(locale.tr(warn))
+                                .font(.system(size: 12))
+                                .foregroundColor(Ink.danger)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        ForEach(vm.serverDevices.filter { matches($0.name, $0.mac, $0.ip) }) { dev in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(dev.name.isEmpty ? locale.text("未命名", "Unnamed") : dev.name)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(Ink.dark)
+                                    Text("\(dev.mac) · \(dev.ip)")
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundColor(Ink.muted)
+                                }
+                                Spacer()
+                                Button(action: { vm.deleteSavedDevice(dev.id) }) {
+                                    Image(systemName: "trash").foregroundColor(Ink.muted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(12)
+                            .background(Color.white.opacity(0.7))
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .onTapGesture {
+                                vm.selectSavedDevice(dev)
+                                onClose()
+                            }
+                        }
                         ForEach(vm.onlineLanDevices.filter { matches($0.hostname, $0.mac, $0.ip) }) { lan in
                             HStack {
                                 Circle().fill(lan.online ? Ink.green : Ink.muted).frame(width: 8, height: 8)
@@ -102,9 +132,7 @@ struct DrawerView: View {
                                         .foregroundColor(Ink.muted)
                                 }
                                 Spacer()
-                                Button(action: {
-                                    vm.wakeSpecific(name: lan.hostname, mac: lan.mac, ip: lan.ip, port: Int(vm.draftPort) ?? 9)
-                                }) {
+                                Button(action: { vm.wakeOnlineDevice(lan) }) {
                                     Image(systemName: "power").foregroundColor(Ink.blue)
                                 }
                                 .buttonStyle(.plain)
@@ -144,7 +172,7 @@ struct DrawerView: View {
                             .background(Color.white.opacity(0.7))
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .onTapGesture {
-                                vm.wakeSpecific(name: item.deviceName, mac: item.mac, ip: item.ip, port: item.port)
+                                vm.replayHistory(item)
                             }
                         }
                     }

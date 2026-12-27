@@ -55,6 +55,21 @@ class WolSenderTest {
         assertEquals(targets.flatMap { listOf(it, it) }, sent)
     }
 
+    @Test fun failedUnicastDoesNotSkipBroadcastsOrLosePartialSuccess() = runBlocking {
+        val attempts = mutableListOf<String>()
+        val sender = WolSender {
+            val ip = it.address.hostAddress!!
+            attempts.add(ip)
+            if (ip == "10.1.2.3") throw IOException("unreachable")
+        }
+        assertEquals(listOf("10.1.2.255", global),
+            sender.sendDirect(mac, "10.1.2.3", repeat = 1).getOrThrow())
+        assertEquals(listOf("10.1.2.3", "10.1.2.255", global), attempts)
+        var n = 0
+        val partial = WolSender { if (++n > 1) throw IOException("offline") }
+        assertEquals(listOf(global), partial.sendDirect(mac, global).getOrThrow())
+    }
+
     @Test fun invalidInputsNeverSendAndNetworkFailuresPropagate() = runBlocking {
         var calls = 0
         val wol = WolSender { calls++; throw IOException("offline") }

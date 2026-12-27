@@ -1,6 +1,7 @@
 """Run QuickWake with a native window or as a headless server."""
 
 import argparse
+import errno
 import json
 import os
 import socket
@@ -10,6 +11,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import replace
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
@@ -75,9 +77,34 @@ def wait_ready(server, thread, url, timeout=10):
     raise TimeoutError(f"QuickWake health check timed out: {url}")
 
 
+def running_instance(port):
+    # Connect directly to loopback without following redirects or system proxies.
+    conn = HTTPConnection("127.0.0.1", port, timeout=1)
+    try:
+        conn.request("GET", "/api/health")
+        with conn.getresponse() as response:
+            if response.status != 200:
+                return False
+            health = json.loads(response.read(65536))
+            return (isinstance(health, dict) and health.get("app") == "Relax WakeOnLan"
+                    and health.get("status") == "ok")
+    except (OSError, HTTPException, ValueError):
+        return False
+    finally:
+        conn.close()
+
+
 @contextmanager
-def embedded_server(host, port):
-    with socket.create_server((host, port)) as sock:
+def embedded_server(host, port, *, reuse=False):
+    try:
+        sock = socket.create_server((host, port))
+    except OSError as exc:
+        if not (reuse and port and exc.errno in (errno.EADDRINUSE, 10048)
+                and running_instance(port)):
+            raise
+        yield DesktopBridge(port, "127.0.0.1"), None
+        return
+    with sock:
         port = sock.getsockname()[1]
         # Config validates WOL_PORT before CLI overrides; use the bound port for :0.
         previous = os.environ.get("WOL_PORT")
@@ -112,7 +139,7 @@ def main(argv=None):
     args = parse_args(argv)
     if getattr(sys, "frozen", False) and not os.getenv("WOL_DATA_DIR"):
         os.environ["WOL_DATA_DIR"] = str(Path(os.getenv("LOCALAPPDATA") or Path.home()) / "QuickWake")
-    with embedded_server(args.host, args.port) as (bridge, thread):
+    with embedded_server(args.host, args.port, reuse=not args.headless) as (bridge, thread):
         if args.headless:
             try:
                 while thread.is_alive():

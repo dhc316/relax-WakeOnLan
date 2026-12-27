@@ -41,6 +41,12 @@ enum MacUtils {
 
 struct WolSender {
     func sendDirect(mac: String, targetIp: String, port: Int = 9, repeatCount: Int = 3) async throws -> [String] {
+        let sent = try await sendPackets(mac: mac, targetIp: targetIp, port: port, repeatCount: repeatCount)
+        var seen = Set<String>()
+        return sent.filter { seen.insert($0).inserted }
+    }
+
+    func sendPackets(mac: String, targetIp: String, port: Int, repeatCount: Int) async throws -> [String] {
         let packet = try MacUtils.buildMagicPacket(mac)
         let trimmed = targetIp.trimmingCharacters(in: .whitespacesAndNewlines)
         let ip = trimmed.isEmpty ? "255.255.255.255" : trimmed
@@ -57,15 +63,25 @@ struct WolSender {
         for target in targets {
             try Task.checkCancellation()
             do {
-                try await send(packet, to: target, port: endpoint, count: repeatCount)
-                sent.append("\(target):\(port)")
-            } catch { failure = error }
+                for _ in 0..<repeatCount {
+                    try Task.checkCancellation()
+                    if target.hasSuffix(".255") {
+                        try broadcast(packet, ip: target, port: number)
+                    } else {
+                        try await send(packet, to: target, port: endpoint)
+                    }
+                    sent.append("\(target):\(port)")
+                }
+            } catch {
+                try Task.checkCancellation()
+                failure = error
+            }
         }
         if sent.isEmpty, let failure { throw failure }
         return sent
     }
 
-    private func send(_ packet: Data, to ip: String, port: NWEndpoint.Port, count: Int) async throws {
+    private func send(_ packet: Data, to ip: String, port: NWEndpoint.Port) async throws {
         let parameters = NWParameters.udp
         parameters.allowLocalEndpointReuse = true
         let connection = NWConnection(host: NWEndpoint.Host(ip), port: port, using: parameters)
@@ -74,20 +90,11 @@ struct WolSender {
         let timeout = DispatchWorkItem { connection.cancel() }
         queue.asyncAfter(deadline: .now() + 4, execute: timeout)
         defer { timeout.cancel(); connection.cancel() }
-        for _ in 0..<count {
-            try Task.checkCancellation()
-            do {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                    connection.send(content: packet, completion: .contentProcessed { error in
-                        if let error { continuation.resume(throwing: error) }
-                        else { continuation.resume() }
-                    })
-                }
-            } catch {
-                // NWConnection does not expose SO_BROADCAST on restricted UDP routes.
-                guard ip.hasSuffix(".255") else { throw error }
-                try broadcast(packet, ip: ip, port: port.rawValue)
-            }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.send(content: packet, completion: .contentProcessed { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            })
         }
     }
 

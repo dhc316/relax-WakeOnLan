@@ -56,8 +56,9 @@ class Config:
     password: str | None = field(default=None, repr=False)
     api_key: str | None = field(default=None, repr=False)
     allow_origins: str = "*"
-    trust_proxy: bool = True
+    trust_proxy: bool = False
     platform: str = field(default_factory=detect_platform)
+    trusted_proxies: str = "127.0.0.1,::1"
 
     def __post_init__(self):
         if not 1 <= self.port <= 65535:
@@ -74,7 +75,8 @@ class Config:
             password=os.getenv("WOL_PASSWORD") or None,
             api_key=os.getenv("WOL_API_KEY") or None,
             allow_origins=os.getenv("WOL_ALLOW_ORIGINS", "*"),
-            trust_proxy=os.getenv("WOL_TRUST_PROXY", "true").strip().lower()
+            trust_proxy=os.getenv("WOL_TRUST_PROXY", "false").strip().lower()
             in {"1", "true", "yes", "on"},
+            trusted_proxies=os.getenv("WOL_TRUSTED_PROXIES", cls.trusted_proxies),
             platform=(os.getenv("WOL_PLATFORM") or detect_platform()).lower(),
         )

@@ -112,8 +112,10 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @protected.get("/auth/me")
     def me(auth_type: str = Depends(auth.require)):
+        state = store.auth_state()
         return {"authenticated": True, "auth_type": auth_type,
-                "api_key_hint": key_hint(store.auth_state()["api_key"])}
+                "has_password": bool(state["password_hash"]),
+                "api_key_hint": key_hint(state["api_key"])}
 
     @protected.post("/auth/rotate-key")
     def rotate_key():
@@ -185,11 +187,13 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @protected.get("/server/info")
     def info():
+        state = store.auth_state()
         return {
             "hostname": socket.gethostname(), "platform": config.platform,
             "host": config.host, "port": config.port,
             "lan_urls": [f"http://{ip}:{config.port}" for ip in get_lan_ips()],
-            "api_key": store.auth_state()["api_key"], **store.settings(),
+            "api_key": state["api_key"], "has_password": bool(state["password_hash"]),
+            **store.settings(),
         }
 
     @protected.put("/server/settings")

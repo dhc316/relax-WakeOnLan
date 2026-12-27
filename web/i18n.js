@@ -85,6 +85,7 @@
       remoteGroupSub: "添加家中 / 办公室通过 FRP 或公网 IP 暴露的 Relax WakeOnLan 服务端",
       emptyServers: "尚未添加远程服务端",
       connectBtn: "连接",
+      editBtn: "编辑",
       addRemoteServer: "添加远程服务端",
       wolGroupTitle: "默认唤醒参数",
       wolGroupSub: "发包广播地址、默认端口与重复次数（提升跨交换机唤醒成功率）",
@@ -107,6 +108,7 @@
       authLoginSubmit: "登录",
       authPwMismatch: "两次输入的密码不一致",
       modalServerTitle: "添加远程服务端",
+      modalServerEditTitle: "编辑远程服务端",
       modalServerName: "名称",
       modalServerNamePh: "例如：家庭 NAS / 软路由",
       modalServerUrl: "服务地址（支持 FRP / 公网 IP / HTTPS）",
@@ -203,6 +205,7 @@
       remoteGroupSub: "Add home or office Relax WakeOnLan servers exposed via FRP or public IP",
       emptyServers: "No remote servers added yet",
       connectBtn: "Use",
+      editBtn: "Edit",
       addRemoteServer: "Add Remote Server",
       wolGroupTitle: "Default Wake Parameters",
       wolGroupSub: "Broadcast address, UDP port, and packet repeat count for reliability",
@@ -225,6 +228,7 @@
       authLoginSubmit: "Sign In",
       authPwMismatch: "Passwords do not match",
       modalServerTitle: "Add Remote Server",
+      modalServerEditTitle: "Edit Remote Server",
       modalServerName: "Name",
       modalServerNamePh: "e.g. Home NAS / OpenWrt Router",
       modalServerUrl: "Server URL (FRP / Public IP / HTTPS)",
@@ -284,8 +288,18 @@
       "连接成功": "Connected successfully",
       "密码长度至少 4 位": "Password must be at least 4 characters",
       "密码或 API Key 错误": "Invalid password or API Key",
+      "Current password is incorrect": "Current password is incorrect",
+      "原服务端已删除或无法唯一匹配，无法重放": "Original server was deleted; cannot replay",
     };
     if (exact[raw]) return exact[raw];
+    if (currentLang === "zh") {
+      const zhMap = {
+        "Current password is incorrect": "当前密码不正确",
+        "Device not found": "未找到该设备",
+        "Too many login attempts": "登录失败次数过多，请稍后再试",
+      };
+      if (zhMap[raw]) return zhMap[raw];
+    }
     const mSent = raw.match(/发送\s*(\d+)\s*个魔术包/);
     if (mSent) return `Sent ${mSent[1]} magic packet(s)`;
     const mConn = raw.match(/^连接成功[:：]\s*(.+)$/);

@@ -429,6 +429,90 @@ test("late replies cannot cross a mode switch or resurrect a logged-out session"
   assert.equal(storage.getItem("qw_session_token"), null);
 });
 
+test("late remote device lists retain concurrent wakes, including during initial load", async () => {
+  const { core, overrides } = await signedIn();
+  await core.saveRemoteServer(profile);
+  const first = { ...device, id: "r1" };
+  for (const initial of [true, false]) {
+    const pending = Promise.withResolvers();
+    overrides.set("GET /api/devices", () => pending.promise);
+    const refresh = initial ? core.setMode("remote") : core.refreshAll();
+    assert.equal(await core.wakeDevice(initial ? device : first), true);
+    const devices = initial ? [first] : [{ ...first, name: "Updated" }, { id: "r2", mac: "00:11:22:33:44:55" }];
+    pending.resolve(json({ devices }));
+    await refresh;
+    assert.deepEqual(core.getState().savedDevices, [
+      { ...devices[0], last_woken_at: core.getState().history[0].timestamp }, ...devices.slice(1),
+    ]);
+  }
+});
+
+test("double save creates once and a subsequent edit updates the saved device", async () => {
+  const { core, calls } = await signedIn();
+  core.setDraft(device);
+  await Promise.all([core.saveCurrentDevice(), core.saveCurrentDevice()]);
+  assert.equal(calls.filter((c) => c.route === "POST /api/devices").length, 1);
+  core.setDraft({ name: "Changed" });
+  assert.equal((await core.saveCurrentDevice()).name, "Changed");
+  assert.equal(calls.at(-1).route, "PUT /api/devices/d1");
+});
+
+test("draft wake only identifies the saved device for an equivalent MAC", async () => {
+  const { core, calls } = await signedIn();
+  core.setDraft(device);
+  await core.saveCurrentDevice();
+  core.setDraft({ mac: "001122334455" });
+  assert.equal(await core.wakeCurrent(), true);
+  assert.equal("device_id" in calls.at(-1).data, false);
+  assert.equal(core.getState().savedDevices[0].last_woken_at, undefined);
+  core.setDraft({ mac: "aabb.ccdd.eeff" });
+  assert.equal(await core.wakeCurrent(), true);
+  assert.equal(calls.at(-1).data.device_id, "d1");
+});
+
+test("wrong current password preserves the session; a local 401 clears it", async () => {
+  const { core, storage, overrides } = await signedIn();
+  overrides.set("POST /api/auth/password", () =>
+    json({ error: { code: "INVALID_CURRENT_PASSWORD", message: "Incorrect" } }, 400));
+  assert.equal(await core.updatePassword("wrong", "new!"), false);
+  assert.equal(core.getState().authenticated, true);
+  assert.equal(storage.getItem("qw_session_token"), "signed");
+  assert.equal(core.getState().toast.text, "Incorrect");
+  overrides.set("POST /api/auth/password", denied);
+  assert.equal(await core.updatePassword("old!", "new!"), false);
+  assert.equal(core.getState().authenticated, false);
+  assert.equal(storage.getItem("qw_session_token"), null);
+});
+
+test("hasPassword honors local me or server info and defaults to true on older servers", async () => {
+  const { core, overrides, create } = await signedIn();
+  assert.equal(core.getState().hasPassword, true);
+  overrides.set("GET /api/auth/me", () => json({ authenticated: true, has_password: false }));
+  const restored = create();
+  await restored.init();
+  assert.equal(restored.getState().hasPassword, false);
+  overrides.set("GET /api/server/info", () => json({ ...defaults, has_password: false }));
+  await core.login({ apiKey: "qw_local" });
+  assert.equal(core.getState().hasPassword, false);
+});
+
+test("remote drafts use relay defaults or 9, independent of local settings", async () => {
+  const { core, overrides } = await signedIn();
+  await core.saveRemoteServer(profile);
+  overrides.set("GET /api/server/info", () => json({ default_port: 17, has_password: false }));
+  await core.setMode("remote");
+  assert.equal(core.getState().draftPort, 17);
+  assert.equal(core.getState().serverInfo.default_port, 7);
+  assert.equal(core.getState().hasPassword, true);
+  await core.updateServerSettings({ ...defaults, default_port: 11 });
+  core.newBlankDevice();
+  assert.equal(core.getState().draftPort, 17);
+  overrides.set("GET /api/server/info", () => json({}));
+  await core.saveRemoteServer({ ...profile, name: "Other" });
+  core.newBlankDevice();
+  assert.equal(core.getState().draftPort, 9);
+});
+
 test("corrupt or inaccessible storage does not prevent in-memory operation", async () => {
   for (const storage of [memoryStorage({ qw_remote_servers: "{", qw_mode: "bad" }), {
     getItem() { throw new Error("blocked"); },

@@ -49,7 +49,7 @@ class AuthTests(unittest.TestCase):
             session = r.json()["token"]
             self.assertNotEqual(session, data["token"])
             self.assertEqual(client.get("/api/auth/me", headers=bearer(session)).json(),
-                             {"authenticated": True, "auth_type": "session",
+                             {"authenticated": True, "auth_type": "session", "has_password": True,
                               "api_key_hint": data["api_key_hint"]})
         for headers in [bearer(data["api_key"]), {"X-API-Key": data["api_key"]}]:
             self.assertEqual(client.get("/api/auth/me", headers=headers).json()["auth_type"],
@@ -72,14 +72,22 @@ class AuthTests(unittest.TestCase):
         client = self.client
         data = self.initialize()
         headers = bearer(data["token"])
+        login = client.post("/api/auth/login", json={"api_key": data["api_key"]})
+        key_session = bearer(login.json()["token"])
+        self.assertEqual(client.get("/api/auth/me", headers=key_session).status_code, 200)
         rotated = client.post("/api/auth/rotate-key", headers=headers).json()
+        self.assertEqual(client.get("/api/auth/me", headers=key_session).status_code, 401)
+        self.assertTrue(client.get("/api/server/info", headers=headers).json()["has_password"])
         self.assertEqual(set(rotated), {"api_key", "api_key_hint"})
         self.assertNotEqual(rotated["api_key"], data["api_key"])
         self.assertEqual(client.get("/api/auth/me", headers=bearer(data["api_key"])).status_code, 401)
         self.assertEqual(client.get("/api/server/info", headers=bearer(rotated["api_key"])).json()
                          ["api_key"], rotated["api_key"])
         body = {"current_password": "wrong", "new_password": "changed"}
-        self.assertEqual(client.post("/api/auth/password", json=body, headers=headers).status_code, 401)
+        typo = client.post("/api/auth/password", json=body, headers=headers)
+        self.assertEqual(typo.status_code, 400)
+        self.assertEqual(typo.json()["error"], {"code": "INVALID_CURRENT_PASSWORD",
+                                                "message": "Current password is incorrect"})
         body["current_password"] = "pass123"
         self.assertEqual(client.post("/api/auth/password", json=body, headers=headers).json(), {"ok": True})
         self.assertEqual(client.get("/api/auth/me", headers=headers).status_code, 401)
@@ -107,6 +115,7 @@ class AuthTests(unittest.TestCase):
     def test_env_key_only(self):
         client = self.start(api_key="env_key")
         headers = {"X-API-Key": "env_key"}
+        self.assertFalse(client.get("/api/auth/me", headers=headers).json()["has_password"])
         self.assertTrue(client.get("/api/health").json()["initialized"])
         self.assertEqual(client.post("/api/auth/login", json={"password": ""}).status_code, 401)
         new_key = client.post("/api/auth/rotate-key", headers=headers).json()["api_key"]
@@ -114,9 +123,21 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(restarted.get("/api/auth/me", headers=headers).status_code, 401)
         self.assertEqual(restarted.get("/api/auth/me", headers=bearer(new_key)).status_code, 200)
 
+    def test_proxy_defaults(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(Config.from_env().trust_proxy)
+            self.assertEqual(Config.from_env().trusted_proxies, "127.0.0.1,::1")
+            os.environ.update(WOL_TRUST_PROXY="true", WOL_TRUSTED_PROXIES="10.0.0.1")
+            self.assertTrue(Config.from_env().trust_proxy)
+            self.assertEqual(Config.from_env().trusted_proxies, "10.0.0.1")
+
     def test_rate_limit_and_proxy(self):
-        for trust in [True, False]:
-            client = self.start(api_key="key", trust_proxy=trust)
+        for trust, proxies, allowed in [
+            (True, "testclient, 10.1.1.2", True), (True, "*", True),
+            (False, "*", False), (True, "127.0.0.1,::1", False),
+            (True, "testclient", False),
+        ]:
+            client = self.start(api_key="key", trust_proxy=trust, trusted_proxies=proxies)
             headers = {"X-Forwarded-For": "10.1.1.1, 10.1.1.2"}
             for _ in range(10):
                 r = client.post("/api/auth/login", json={"api_key": "wrong"}, headers=headers)
@@ -126,7 +147,7 @@ class AuthTests(unittest.TestCase):
             self.assertEqual(blocked.json()["error"]["code"], "RATE_LIMITED")
             headers["X-Forwarded-For"] = "10.1.1.3, 10.1.1.2"
             other = client.post("/api/auth/login", json={"api_key": "key"}, headers=headers)
-            self.assertEqual(other.status_code, 200 if trust else 429)
+            self.assertEqual(other.status_code, 200 if allowed else 429)
 
     def test_limit_window(self):
         limiter = LoginLimiter()

@@ -91,6 +91,17 @@ class ServerApiClientTest {
         assertTrue(lan.online)
     }
 
+    @Test fun lanWarningsSurviveEmptyResultsAndClearWhenAbsent() = runBlocking {
+        respond("""{"devices":[],"warning":"cached"}""")
+        assertEquals("cached", api.fetchLan(profile).getOrThrow().warning)
+        sent("lan/devices?refresh=false")
+        respond("""{"devices":[],"warning":"limited"}""")
+        assertEquals("limited", api.fetchLan(profile, scan = true).getOrThrow().warning)
+        sent("lan/scan", "POST")
+        respond("""{"devices":[]}""")
+        assertNull(api.fetchLan(profile).getOrThrow().warning)
+    }
+
     @Test fun wakeBodyAndHistoryMatchContract() = runBlocking {
         val entry = """{"id":"h","mac":"$mac","device_name":"书房","ip":"10.1.2.3","port":7,
             "mode":"server","timestamp":"2026-01-01T00:00:00Z","success":true,"message":"已发送"}"""
@@ -106,6 +117,7 @@ class ServerApiClientTest {
         val item = api.fetchHistory(profile).getOrThrow().single()
         sent("history?limit=50")
         assertEquals(profile.name, item.serverName)
+        assertEquals(profile.id, item.serverId)
         assertEquals(WakeMode.SERVER, item.mode)
         assertEquals(Instant.parse("2026-01-01T00:00:00Z").toEpochMilli(), item.timestampMs)
     }

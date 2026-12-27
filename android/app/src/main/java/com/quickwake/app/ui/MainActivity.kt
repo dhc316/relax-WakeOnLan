@@ -136,23 +136,9 @@ private fun QuickWakeRoot(vm: AppViewModel = viewModel()) {
                     onRenameSaved = { renamingDevice = it },
                     onDeleteSaved = { vm.deleteSavedDevice(it.id) },
                     onSelectOnline = { vm.selectOnlineDevice(it) },
-                    onWakeOnline = { lan ->
-                        vm.wakeSpecific(
-                            name = lan.hostname.ifBlank { lan.ip },
-                            mac = lan.mac,
-                            ip = lan.ip,
-                            port = state.draftPort.toIntOrNull() ?: 9
-                        )
-                    },
+                    onWakeOnline = { lan -> vm.wakeOnlineDevice(lan) },
                     onRefreshServer = { scan -> vm.refreshServerData(scanLan = scan) },
-                    onRewakeHistory = { h ->
-                        vm.wakeSpecific(
-                            name = h.deviceName,
-                            mac = h.mac,
-                            ip = h.ip,
-                            port = h.port
-                        )
-                    },
+                    onRewakeHistory = { h -> vm.replayHistory(h) },
                     onClearHistory = { vm.clearHistory() },
                     onOpenSettings = { showSettings = true }
                 )

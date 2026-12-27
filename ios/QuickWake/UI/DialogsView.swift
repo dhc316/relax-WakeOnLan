@@ -33,11 +33,17 @@ struct ServerEditorSheet: View {
 
                 HStack {
                     Button(testing ? locale.text("测试中...", "Testing...") : locale.text("测试连接", "Test Connection")) {
+                        let reqUrl = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let reqKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
                         testing = true
-                        vm.testServer(baseUrl: baseUrl, apiKey: apiKey) { ok, msg in
+                        testMessage = nil
+                        vm.testServer(baseUrl: reqUrl, apiKey: reqKey) { ok, msg in
                             testing = false
-                            testOk = ok
-                            testMessage = msg
+                            if baseUrl.trimmingCharacters(in: .whitespacesAndNewlines) == reqUrl &&
+                                apiKey.trimmingCharacters(in: .whitespacesAndNewlines) == reqKey {
+                                testOk = ok
+                                testMessage = msg
+                            }
                         }
                     }
                     .disabled(testing || baseUrl.isEmpty)
@@ -45,13 +51,13 @@ struct ServerEditorSheet: View {
                     Spacer()
 
                     Button(locale.text("保存", "Save")) {
-                        vm.upsertServer(
+                        let ok = vm.upsertServer(
                             id: initial?.id,
                             name: name.isEmpty ? locale.text("我的服务端", "My Server") : name,
                             baseUrl: baseUrl,
                             apiKey: apiKey
                         )
-                        dismiss()
+                        if ok { dismiss() }
                     }
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.white)

@@ -57,7 +57,7 @@
     } catch { /* Ignore corrupt JSON. */ }
     const activeId = read(ACTIVE);
     let state = {
-      ready: false, health: null, authenticated: false, needsSetup: false, authError: null, serverInfo: null,
+      ready: false, health: null, authenticated: false, hasPassword: true, needsSetup: false, authError: null, serverInfo: null,
       mode: read(MODE) === "remote" ? "remote" : "local", servers,
       activeServerId: servers.find((s) => s.id === activeId)?.id ?? servers[0]?.id ?? null,
       ...emptyTarget(9),
@@ -65,6 +65,9 @@
     let token = read(TOKEN);
     let admin = null;
     let target = null;
+    let remotePort = 9;
+    let pendingSave = null;
+    let pendingDeviceWakes = null;
     let authAttempt = 0;
     let toastId = 0;
     let wakeTimer;
@@ -80,15 +83,17 @@
     function toast(text, kind = "success") {
       patch({ toast: { id: ++toastId, text, kind } });
     }
-    function defaultPort() {
-      return parsePort(state.serverInfo?.default_port);
+    function defaultPort(mode = state.mode) {
+      return mode === "remote" ? remotePort : parsePort(state.serverInfo?.default_port);
     }
     function logout(authError = null) {
       ++authAttempt;
       clearTimeout(wakeTimer);
       token = admin = target = null;
       persist(TOKEN, null);
-      patch({ ...emptyTarget(9), ready: true, authenticated: false, serverInfo: null, authError });
+      remotePort = 9;
+      pendingSave = pendingDeviceWakes = null;
+      patch({ ...emptyTarget(9), ready: true, authenticated: false, hasPassword: true, serverInfo: null, authError });
     }
 
     // Only the local session can administer this server. Each new route gets its
@@ -118,6 +123,7 @@
       patch({ authError: null, loading: true });
       try {
         let health = state.health;
+        let hasPassword = true;
         if (!credentials) {
           health = await publicApi.health();
           if (attempt !== authAttempt) return false;
@@ -134,6 +140,7 @@
           const me = await client({ token }).me();
           if (attempt !== authAttempt) return false;
           if (!me.authenticated) throw Object.assign(new Error("请重新登录"), { status: 401 });
+          hasPassword = me.has_password ?? true;
         } else {
           const session = await credentials();
           if (attempt !== authAttempt) return false;
@@ -143,7 +150,7 @@
           health = { ...health, initialized: true };
         }
         admin = client({ token });
-        patch({ health, ready: true, needsSetup: false, authenticated: true });
+        patch({ health, ready: true, needsSetup: false, authenticated: true, hasPassword });
         await routeTo(state.mode, state.activeServerId);
         return attempt === authAttempt && state.authenticated;
       } catch (error) {
@@ -165,13 +172,22 @@
       }
       persist(MODE, mode);
       persist(ACTIVE, activeServerId);
-      patch({ ...emptyTarget(defaultPort()), mode, activeServerId });
+      remotePort = 9;
+      pendingSave = pendingDeviceWakes = null;
+      patch({ ...emptyTarget(defaultPort(mode)), mode, activeServerId });
       await refreshAll();
     }
 
     function applyInfo(info) {
-      const useDefault = !state.selectedDeviceId && state.draftPort === defaultPort();
-      patch({ serverInfo: info, ...(useDefault ? { draftPort: parsePort(info.default_port) } : {}) });
+      const useDefault = state.mode === "local" && !state.selectedDeviceId && state.draftPort === defaultPort();
+      patch({ serverInfo: info, hasPassword: info.has_password ?? state.hasPassword,
+        ...(useDefault ? { draftPort: parsePort(info.default_port) } : {}) });
+    }
+
+    function markWoken(devices, entry) {
+      return devices.map((d) =>
+        (entry.device_id ? d.id === entry.device_id : d.mac === entry.mac)
+          ? { ...d, last_woken_at: entry.timestamp } : d);
     }
 
     async function refreshAll() {
@@ -186,10 +202,21 @@
         }));
       }
       if (current) {
+        if (state.mode === "remote") {
+          jobs.push(perform(current, (api) => api.getServerInfo(), (info) => {
+            const useDefault = !state.selectedDeviceId && state.draftPort === remotePort;
+            remotePort = parsePort(info.default_port);
+            if (useDefault) patch({ draftPort: remotePort });
+          }));
+        }
+        // Replay wakes even if the first device list hasn't arrived yet. CRUD invalidates the snapshot.
+        const wakes = pendingDeviceWakes = [];
         // Do not overwrite edits, a wake, or an explicit scan completed during this refresh.
         jobs.push(
           perform(current, (api) => api.getDevices(), ({ devices }) => {
-            if (state.savedDevices === before.savedDevices) patch({ savedDevices: devices });
+            if (pendingDeviceWakes === wakes) patch({ savedDevices: wakes.reduce(markWoken, devices) });
+          }).finally(() => {
+            if (pendingDeviceWakes === wakes) pendingDeviceWakes = null;
           }),
           perform(current, (api) => api.getLanDevices(), ({ devices, warning }) => {
             if (state.lanDevices === before.lanDevices) patch({ lanDevices: devices, lanWarning: warning ?? null });
@@ -253,13 +280,15 @@
       return { mac, ip, name: device.name?.trim() || mac, port: parsePort(device.port, defaultPort()) };
     }
     function replaceDevices(savedDevices) {
+      pendingDeviceWakes = null;
       const byMac = new Map(savedDevices.map((d) => [d.mac, d.id]));
       const lanDevices = state.lanDevices.map((d) => ({ ...d, saved_device_id: byMac.get(d.mac) ?? null }));
       patch({ savedDevices, lanDevices });
     }
     function saveCurrentDevice() {
+      if (pendingSave) return pendingSave;
       const draft = currentDevice();
-      return perform(target, (api) => {
+      const save = perform(target, (api) => {
         const payload = { ...validatedDevice(draft), note: draft.note };
         return draft.id ? api.updateDevice(draft.id, payload) : api.createDevice({ ...payload, favorite: false });
       }, ({ device }) => {
@@ -268,10 +297,15 @@
         if (Object.keys(draft).every((key) => draft[key] === now[key])) selectDevice(device);
         toast("设备已保存");
         return device;
-      }, null);
+      }, null).finally(() => {
+        if (pendingSave === save) pendingSave = null;
+      });
+      pendingSave = save;
+      return save;
     }
     function renameDevice(id, name) {
       return perform(target, (api) => api.updateDevice(id, { name: name.trim() }), ({ device }) => {
+        pendingDeviceWakes = null;
         patch({ savedDevices: state.savedDevices.map((d) => d.id === id ? device : d) });
         if (state.selectedDeviceId === id) setDraft({ name: device.name });
         toast("设备已重命名");
@@ -292,6 +326,12 @@
       wakeTimer = setTimeout(() => patch({ wakeStatus: "idle", wakeMessage: "" }), 3000);
       wakeTimer.unref?.();
     }
+    function wakeCurrent() {
+      const draft = currentDevice();
+      const saved = state.savedDevices.find((d) => d.id === draft.id);
+      if (!saved || normalizeMac(saved.mac) !== normalizeMac(draft.mac)) draft.id = undefined;
+      return wakeDevice(draft);
+    }
     async function wakeDevice(device) {
       if (state.wakeStatus === "sending") return false;
       clearTimeout(wakeTimer);
@@ -299,13 +339,12 @@
       return perform(target, (api) => {
         const { name, mac, ip, port } = validatedDevice(device);
         // Omit unspecified remote defaults so the relay applies its own settings.
-        return api.wake({ mac, ip: ip || undefined, port, device_id: device.id ?? null, device_name: name,
+        return api.wake({ mac, ip: ip || undefined, port, device_id: device.id, device_name: name,
           repeat: state.mode === "local" ? state.serverInfo?.default_repeat ?? 3 : undefined });
       }, ({ history_entry: entry, packets_sent }) => {
         if (entry) {
-          const savedDevices = state.savedDevices.map((d) =>
-            (entry.device_id ? d.id === entry.device_id : d.mac === entry.mac)
-              ? { ...d, last_woken_at: entry.timestamp } : d);
+          pendingDeviceWakes?.push(entry);
+          const savedDevices = markWoken(state.savedDevices, entry);
           patch({ savedDevices, history: [entry, ...state.history.filter((h) => h.id !== entry.id)].slice(0, 50) });
         }
         finishWake("success", entry?.message || "已发送 " + packets_sent + " 个魔术包");
@@ -389,7 +428,7 @@
         if (mode !== state.mode) await routeTo(mode, state.activeServerId);
       },
       setDraft, selectDevice, selectLanDevice, newBlankDevice, saveCurrentDevice, renameDevice, deleteDevice,
-      wakeCurrent: () => wakeDevice(currentDevice()), wakeDevice, refreshAll, scanLan, clearHistory,
+      wakeCurrent, wakeDevice, refreshAll, scanLan, clearHistory,
       saveRemoteServer, deleteRemoteServer, selectRemoteServer, testRemoteServer,
       rotateApiKey, updatePassword, updateServerSettings, dismissToast: () => patch({ toast: null }),
     };

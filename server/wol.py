@@ -35,11 +35,22 @@ def send_wol(mac: str, ip: str | None = None, port: int = 9, repeat: int = 3,
     packet = build_magic_packet(mac)
     targets = resolve_targets(ip, lan_ips)
     sent = 0
+    targets_sent = []
+    last_error = None
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         sock.settimeout(1)
         for address in targets:
+            before = sent
             for _ in range(repeat):
-                sock.sendto(packet, (address, port))
+                try:
+                    sock.sendto(packet, (address, port))
+                except OSError as exc:
+                    last_error = exc
+                    break
                 sent += 1
-    return {"targets_sent": [f"{ip}:{port}" for ip in targets], "packets_sent": sent}
+            if sent > before:
+                targets_sent.append(f"{address}:{port}")
+    if not sent:
+        raise OSError("No Wake-on-LAN packets sent") from last_error
+    return {"targets_sent": targets_sent, "packets_sent": sent}

@@ -120,14 +120,19 @@ class ServerApiClient(client: OkHttpClient = OkHttpClient()) {
 
     suspend fun fetchOnlineLanDevices(
         server: ServerProfile, refresh: Boolean = false
-    ): Result<List<OnlineLanDevice>> = request {
-        server.call("lan/devices?refresh=$refresh").getJSONArray("devices").objects {
+    ): Result<List<OnlineLanDevice>> = fetchLan(server, refresh).map { it.devices }
+
+    suspend fun fetchLan(server: ServerProfile, refresh: Boolean = false, scan: Boolean = false): Result<LanResult> = request {
+        val response = if (scan) server.call("lan/scan", "POST", JSONObject())
+            else server.call("lan/devices?refresh=$refresh")
+        val devices = response.getJSONArray("devices").objects {
             OnlineLanDevice(
                 ip = it.getString("ip"), mac = it.getString("mac"),
                 hostname = it.textOrNull("hostname").orEmpty(), online = it.optBoolean("online", true),
                 lastSeen = it.textOrNull("last_seen").orEmpty(), savedDeviceId = it.textOrNull("saved_device_id")
             )
         }
+        LanResult(devices, response.textOrNull("warning"))
     }
 
     suspend fun fetchHistory(server: ServerProfile): Result<List<WakeHistoryItem>> = request {
@@ -137,7 +142,8 @@ class ServerApiClient(client: OkHttpClient = OkHttpClient()) {
                 mac = it.getString("mac"), ip = it.textOrNull("ip").orEmpty(), port = it.optInt("port", 9),
                 mode = WakeMode.valueOf(it.optString("mode", "server").uppercase()), serverName = server.name,
                 success = it.getBoolean("success"), message = it.getString("message"),
-                timestampMs = OffsetDateTime.parse(it.getString("timestamp")).toInstant().toEpochMilli()
+                timestampMs = OffsetDateTime.parse(it.getString("timestamp")).toInstant().toEpochMilli(),
+                serverId = server.id
             )
         }
     }

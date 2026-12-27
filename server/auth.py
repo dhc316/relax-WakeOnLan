@@ -49,38 +49,51 @@ def key_hint(key: str) -> str:
     return "qw_****" + (key[-4:] if len(key) > 4 else "")
 
 
-def _sign(payload: str, secret: str) -> str:
-    return hmac.new(bytes.fromhex(secret), payload.encode(), "sha256").hexdigest()
+def _sign(payload: str, state: dict) -> str:
+    # Bind key logins to the current key without exposing its hash in the token.
+    if payload.startswith("api_key."):
+        payload += "." + state["api_key_hash"]
+    return hmac.new(bytes.fromhex(state["hmac_secret"]), payload.encode(), "sha256").hexdigest()
 
 
-def issue_session(state: dict) -> dict:
+def issue_session(state: dict, auth_type: str) -> dict:
     expiry = int(time.time()) + SESSION_SECONDS
-    payload = f"{expiry}.{secrets.token_urlsafe(24)}"
+    payload = f"{auth_type}.{expiry}.{secrets.token_urlsafe(24)}"
     return {
-        "token": f"{payload}.{_sign(payload, state['hmac_secret'])}",
+        "token": f"{payload}.{_sign(payload, state)}",
         "expires_at": datetime.fromtimestamp(expiry, UTC).isoformat(),
         "api_key_hint": key_hint(state["api_key"]),
     }
 
 
-def valid_session(token: str, secret: str) -> bool:
+def valid_session(token: str, state: dict) -> bool:
     if not token.isascii():
         return False
     payload, _, signature = token.rpartition(".")
-    if not hmac.compare_digest(signature, _sign(payload, secret)):
+    auth_type, _, body = payload.partition(".")
+    if auth_type not in {"password", "api_key"}:
         return False
-    expiry, _, nonce = payload.partition(".")
+    if not hmac.compare_digest(signature, _sign(payload, state)):
+        return False
+    expiry, _, nonce = body.partition(".")
     return bool(nonce) and expiry.isdecimal() and int(expiry) > time.time()
 
 
-def client_ip(request: Request, trust_proxy: bool) -> str:
-    if trust_proxy:
-        forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+def client_ip(request: Request, trusted_proxies: set[str]) -> str:
+    if not request.client:
+        return "unknown"
+    peer = request.client.host
+    if peer not in trusted_proxies and "*" not in trusted_proxies:
+        return peer
+    # Walk back through trusted hops, ignoring any client-supplied prefix.
+    for value in reversed(request.headers.get("x-forwarded-for", "").split(",")):
         try:
-            return str(ip_address(forwarded))
+            address = str(ip_address(value.strip()))
         except ValueError:
-            pass
-    return request.client.host if request.client else "unknown"
+            return peer
+        if "*" not in trusted_proxies and address not in trusted_proxies:
+            return address
+    return address
 
 
 class LoginLimiter:
@@ -115,7 +128,8 @@ def unauthorized() -> APIError:
 class Auth:
     def __init__(self, store: Store, config: Config):
         self.store = store
-        self.trust_proxy = config.trust_proxy
+        self.trusted_proxies = ({p.strip() for p in config.trusted_proxies.split(",") if p.strip()}
+                                if config.trust_proxy else set())
         self.limiter = LoginLimiter()
         # Environment credentials bootstrap only. Restarting must not undo rotations.
         if (config.password or config.api_key) and not store.auth_state():
@@ -132,10 +146,10 @@ class Auth:
         if self.store.auth_state() or not self._initialize(password, None):
             raise APIError(409, "SETUP_ALREADY_DONE", "Server already initialized")
         state = self.store.auth_state()
-        return {**issue_session(state), "api_key": state["api_key"]}
+        return {**issue_session(state, "password"), "api_key": state["api_key"]}
 
     def login(self, request: Request, body: Login) -> dict:
-        ip = client_ip(request, self.trust_proxy)
+        ip = client_ip(request, self.trusted_proxies)
         self.limiter.reserve(ip)
         state = self.store.auth_state()
         if not state:
@@ -147,7 +161,7 @@ class Auth:
         if not ok:
             raise unauthorized()
         self.limiter.reset(ip)
-        return issue_session(state)
+        return issue_session(state, "api_key" if body.api_key is not None else "password")
 
     def require(self, request: Request) -> str:
         state = self.store.auth_state()
@@ -158,7 +172,7 @@ class Auth:
         for key in (request.headers.get("x-api-key"), bearer):
             if key and hmac.compare_digest(key_hash(key), state["api_key_hash"]):
                 return "api_key"
-        if bearer and valid_session(bearer, state["hmac_secret"]):
+        if bearer and valid_session(bearer, state):
             return "session"
         raise unauthorized()
 
@@ -177,4 +191,4 @@ class Auth:
         if not valid or not self.store.change_password(
             previous, hash_password(body.new_password), secrets.token_hex(32)
         ):
-            raise unauthorized()
+            raise APIError(400, "INVALID_CURRENT_PASSWORD", "Current password is incorrect")

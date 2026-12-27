@@ -17,6 +17,7 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var savedDevices: [SavedDevice] = []
     @Published private(set) var serverDevices: [SavedDevice] = []
     @Published private(set) var onlineLanDevices: [OnlineLanDevice] = []
+    @Published private(set) var lanWarning: String?
     @Published private(set) var history: [WakeHistoryItem] = []
     @Published private(set) var servers: [ServerProfile] = []
     @Published private(set) var activeServerId: String?
@@ -36,6 +37,11 @@ final class AppViewModel: ObservableObject {
     private var refreshTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var resetTask: Task<Void, Never>?
+    private var draftServer: ServerProfile?
+    private struct CreateKey: Hashable {
+        let serverId, baseUrl, mac: String
+    }
+    private var creating = Set<CreateKey>()
 
     init(storage: LocalStorage = LocalStorage(), api: ServerApiClient = ServerApiClient()) {
         self.storage = storage
@@ -51,11 +57,16 @@ final class AppViewModel: ObservableObject {
         if mode == .server, activeServer != nil { refreshServerData() }
     }
 
-    private func persist() {
+    @discardableResult
+    private func persist() -> Bool {
         do {
             try storage.save(.init(devices: savedDevices, servers: servers, activeServerId: activeServerId,
                                    mode: mode, history: history, directSettings: directSettings))
-        } catch { toast(error.localizedDescription) }
+            return true
+        } catch {
+            toast(error.localizedDescription)
+            return false
+        }
     }
 
     private func toast(_ message: String) {
@@ -75,6 +86,7 @@ final class AppViewModel: ObservableObject {
     func setMode(_ value: WakeMode) {
         if mode != value {
             mode = value
+            if value == .server { draftServer = activeServer }
             selectedDeviceId = nil
             if draftMac.isEmpty && draftName.isEmpty { createNewBlankDraft() }
             persist()
@@ -83,6 +95,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func createNewBlankDraft() {
+        draftServer = mode == .server ? activeServer : nil
         let settings = mode == .direct ? directSettings : DirectWolSettings()
         selectedDeviceId = nil
         draftName = ""
@@ -92,7 +105,9 @@ final class AppViewModel: ObservableObject {
     }
 
     func selectSavedDevice(_ device: SavedDevice) {
-        if device.source == "server", mode != .server { setMode(.server) }
+        let route: WakeMode = device.source == "server" ? .server : .direct
+        if mode != route { setMode(route) }
+        draftServer = route == .server ? activeServer : nil
         selectedDeviceId = device.id
         draftName = device.name
         draftMac = device.mac
@@ -102,6 +117,7 @@ final class AppViewModel: ObservableObject {
 
     func selectOnlineDevice(_ device: OnlineLanDevice) {
         if mode != .server { setMode(.server) }
+        draftServer = activeServer
         let saved = serverDevices.first { $0.id == device.savedDeviceId }
         selectedDeviceId = device.savedDeviceId
         draftName = saved?.name ?? (device.hostname.isEmpty ? device.ip : device.hostname)
@@ -110,7 +126,7 @@ final class AppViewModel: ObservableObject {
         draftPort = String(saved?.port ?? 9)
     }
 
-    private func target(name: String, mac: String, ip: String, port: Int) throws -> SavedDevice {
+    private func target(name: String, mac: String, ip: String, port: Int, mode: WakeMode) throws -> SavedDevice {
         guard let mac = MacUtils.normalize(mac) else { throw WakeError("请输入有效的 MAC 地址") }
         let ip = ip.trimmingCharacters(in: .whitespacesAndNewlines)
         guard ip.isEmpty || MacUtils.isValidIpv4(ip) else { throw WakeError("请输入有效的 IPv4 地址") }
@@ -127,7 +143,7 @@ final class AppViewModel: ObservableObject {
 
     func saveCurrentDraft() {
         do {
-            var device = try target(name: draftName, mac: draftMac, ip: draftIp, port: Int(draftPort) ?? 0)
+            var device = try target(name: draftName, mac: draftMac, ip: draftIp, port: Int(draftPort) ?? 0, mode: mode)
             let list = mode == .direct ? savedDevices : serverDevices
             if let existing = list.first(where: { $0.id == selectedDeviceId }) ?? list.first(where: { $0.mac == device.mac }) {
                 device.id = existing.id
@@ -165,7 +181,10 @@ final class AppViewModel: ObservableObject {
         }
         if device.source == "local" { return apply(device) }
         guard let server = activeServer else { return toast("请先配置服务端") }
+        let key = CreateKey(serverId: server.id, baseUrl: server.baseUrl, mac: device.mac)
+        if device.id.isEmpty && !creating.insert(key).inserted { return }
         Task {
+            defer { if device.id.isEmpty { creating.remove(key) } }
             do {
                 let saved = try await api.saveDevice(server: server, device: device)
                 guard isCurrent(server) else { return }
@@ -202,15 +221,43 @@ final class AppViewModel: ObservableObject {
     }
 
     func wakeSpecific(name: String, mac: String, ip: String, port: Int, deviceId: String? = nil) {
+        wake(name: name, mac: mac, ip: ip, port: port, deviceId: deviceId,
+             route: mode, server: mode == .server ? activeServer : nil)
+    }
+
+    func wakeOnlineDevice(_ device: OnlineLanDevice) {
+        guard let server = activeServer else { return toast("请先配置服务端") }
+        let saved = serverDevices.first {
+            $0.id == device.savedDeviceId && MacUtils.normalize($0.mac) == MacUtils.normalize(device.mac)
+        }
+        wake(name: saved?.name ?? (device.hostname.isEmpty ? device.ip : device.hostname),
+             mac: device.mac, ip: device.ip, port: saved?.port ?? 9, deviceId: saved?.id,
+             route: .server, server: server)
+    }
+
+    func replayHistory(_ item: WakeHistoryItem) {
+        var server: ServerProfile?
+        if item.mode == .server {
+            let matches = servers.filter { profile in
+                if let id = item.serverId { return profile.id == id }
+                return profile.name == item.serverName
+            }
+            guard matches.count == 1 else { return toast("原服务端已删除或无法唯一匹配，无法重放") }
+            server = matches.first
+        }
+        wake(name: item.deviceName, mac: item.mac, ip: item.ip, port: item.port,
+             deviceId: nil, route: item.mode, server: server)
+    }
+
+    private func wake(name: String, mac: String, ip: String, port: Int, deviceId: String?,
+                      route: WakeMode, server: ServerProfile?) {
         guard wakeState != .sending else { return }
         resetTask?.cancel()
         let device: SavedDevice
-        do { device = try target(name: name, mac: mac, ip: ip, port: port) }
+        do { device = try target(name: name, mac: mac, ip: ip, port: port, mode: route) }
         catch { return finishWake(false, error.localizedDescription) }
-        let route = mode
-        let server = route == .server ? activeServer : nil
         guard route == .direct || server != nil else { return finishWake(false, "请先配置服务端") }
-        let remoteId = serverDevices.first { $0.id == deviceId && $0.mac == device.mac }?.id
+        let remoteId = serverDevices.first { $0.id == deviceId && MacUtils.normalize($0.mac) == device.mac }?.id
         let count = directSettings.repeatCount
         wakeState = .sending
         wakeStatusText = "正在发送唤醒信号"
@@ -222,8 +269,8 @@ final class AppViewModel: ObservableObject {
                     message = try await api.wakeRemote(server: server, mac: device.mac, ip: device.ip,
                                                        port: port, deviceId: remoteId, deviceName: device.name)
                 } else {
-                    let sent = try await wol.sendDirect(mac: device.mac, targetIp: device.ip, port: port, repeatCount: count)
-                    message = "已发送 \(sent.count * count) 个魔术包"
+                    let sent = try await wol.sendPackets(mac: device.mac, targetIp: device.ip, port: port, repeatCount: count)
+                    message = "已发送 \(sent.count) 个魔术包"
                 }
                 success = true
             } catch {
@@ -232,9 +279,9 @@ final class AppViewModel: ObservableObject {
             }
             let entry = WakeHistoryItem(deviceName: device.name, mac: device.mac, ip: device.ip,
                                         port: port, mode: route, serverName: server?.name,
-                                        success: success, message: message)
+                                        success: success, message: message, serverId: server?.id)
             history = [entry] + Array(history.prefix(LocalStorage.historyLimit - 1))
-            if success, let index = savedDevices.firstIndex(where: { $0.mac == device.mac }) {
+            if route == .direct, success, let index = savedDevices.firstIndex(where: { $0.mac == device.mac }) {
                 savedDevices[index].lastWokenAt = entry.timestampMs
             }
             persist()
@@ -261,9 +308,13 @@ final class AppViewModel: ObservableObject {
         persist()
     }
 
-    func upsertServer(id: String?, name: String, baseUrl: String, apiKey: String) {
+    @discardableResult
+    func upsertServer(id: String?, name: String, baseUrl: String, apiKey: String) -> Bool {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty, !key.contains(where: { $0.isWhitespace }) else { return toast("请检查 API Key") }
+        guard !key.isEmpty, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            toast("请检查 API Key")
+            return false
+        }
         do {
             let url = try ServerApiClient.baseURL(baseUrl)
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,8 +322,11 @@ final class AppViewModel: ObservableObject {
                                         baseUrl: url.absoluteString, apiKey: key)
             servers.removeAll { $0.id == profile.id }
             servers.append(profile)
-            activate(profile.id)
-        } catch { toast(error.localizedDescription) }
+            return activate(profile.id)
+        } catch {
+            toast(error.localizedDescription)
+            return false
+        }
     }
 
     func deleteServer(_ id: String) {
@@ -285,18 +339,24 @@ final class AppViewModel: ObservableObject {
         if servers.contains(where: { $0.id == id }) { activate(id) }
     }
 
-    private func activate(_ id: String?) {
+    @discardableResult
+    private func activate(_ id: String?) -> Bool {
         refreshTask?.cancel()
-        if serverDevices.contains(where: { $0.id == selectedDeviceId }) { createNewBlankDraft() }
         activeServerId = id
+        if let owner = draftServer, owner.id != id || owner.baseUrl != activeServer?.baseUrl {
+            createNewBlankDraft()
+        }
+        if mode == .server { draftServer = activeServer }
         serverDevices = []
         onlineLanDevices = []
+        lanWarning = nil
         isRefreshingServer = false
         isScanningLan = false
         serverConnected = false
         serverStatusText = "未连接服务端"
-        persist()
+        guard persist() else { return false }
         if id != nil { refreshServerData() }
+        return true
     }
 
     func testServer(baseUrl: String, apiKey: String, onResult: @escaping (Bool, String) -> Void) {
@@ -338,30 +398,38 @@ final class AppViewModel: ObservableObject {
                 let devices = try await api.fetchDevices(server: server)
                 guard !Task.isCancelled, isCurrent(server) else { return }
                 serverDevices = devices
-                let lan = try await api.fetchOnlineLanDevices(server: server, refresh: scanLan)
+                let lan = try await api.fetchLan(server: server, scan: scanLan)
                 guard !Task.isCancelled, isCurrent(server) else { return }
-                onlineLanDevices = lan
+                onlineLanDevices = lan.devices
+                lanWarning = lan.warning
                 connection(server, error: nil)
             } catch {
                 guard !Task.isCancelled, isCurrent(server) else { return }
+                lanWarning = nil
                 connection(server, error: error.localizedDescription)
                 toast(error.localizedDescription)
             }
         }
     }
 
-    func updateDirectSettings(broadcast: String, port: Int, repeatCount: Int) {
+    @discardableResult
+    func updateDirectSettings(broadcast: String, port: Int, repeatCount: Int) -> Bool {
         let ip = broadcast.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard MacUtils.isValidIpv4(ip) else { return toast("请输入有效的 IPv4 地址") }
+        guard MacUtils.isValidIpv4(ip) else {
+            toast("请输入有效的 IPv4 地址")
+            return false
+        }
         guard (1...65535).contains(port), (1...10).contains(repeatCount) else {
-            return toast("端口范围为 1–65535，连发次数为 1–10")
+            toast("端口范围为 1–65535，连发次数为 1–10")
+            return false
         }
         if mode == .direct, selectedDeviceId == nil {
             if draftIp == directSettings.defaultBroadcast { draftIp = ip }
             if draftPort == String(directSettings.defaultPort) { draftPort = String(port) }
         }
         directSettings = DirectWolSettings(defaultBroadcast: ip, defaultPort: port, repeatCount: repeatCount)
-        persist()
+        guard persist() else { return false }
         toast("参数已保存")
+        return true
     }
 }

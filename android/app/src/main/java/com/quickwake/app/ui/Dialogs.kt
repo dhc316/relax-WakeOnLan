@@ -24,7 +24,7 @@ fun ServerEditDialog(
     initial: ServerProfile?,
     onDismiss: () -> Unit,
     onTest: (String, String, (Boolean, String) -> Unit) -> Unit,
-    onSave: (String?, String, String, String) -> Unit
+    onSave: (String?, String, String, String) -> Boolean
 ) {
     val s = LocalStrings.current
     var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
@@ -50,8 +50,14 @@ fun ServerEditDialog(
                     color = Ink.Title
                 )
                 DialogInput(s.dialogNameLabel, name, s.dialogNamePh) { name = it }
-                DialogInput(s.dialogUrlLabel, url, "http://1.2.3.4:18787", mono = true) { url = it }
-                DialogInput("API Key", apiKey, "qw_...", mono = true) { apiKey = it }
+                DialogInput(s.dialogUrlLabel, url, "http://1.2.3.4:18787", mono = true) {
+                    url = it
+                    testStatus = null
+                }
+                DialogInput("API Key", apiKey, "qw_...", mono = true) {
+                    apiKey = it
+                    testStatus = null
+                }
 
                 testStatus?.let { (ok, msg) ->
                     Text(
@@ -74,11 +80,15 @@ fun ServerEditDialog(
                     TextButton(
                         enabled = !testing && url.isNotBlank(),
                         onClick = {
+                            val reqUrl = url.trim()
+                            val reqKey = apiKey.trim()
                             testing = true
                             testStatus = null
-                            onTest(url.trim(), apiKey.trim()) { ok, msg ->
+                            onTest(reqUrl, reqKey) { ok, msg ->
                                 testing = false
-                                testStatus = ok to msg
+                                if (url.trim() == reqUrl && apiKey.trim() == reqKey) {
+                                    testStatus = ok to msg
+                                }
                             }
                         }
                     ) {
@@ -93,13 +103,13 @@ fun ServerEditDialog(
                             text = s.dialogSave,
                             enabled = url.isNotBlank() && apiKey.isNotBlank()
                         ) {
-                            onSave(
+                            val saved = onSave(
                                 initial?.id,
                                 name.trim().ifBlank { s.dialogDefaultServerName },
                                 url.trim(),
                                 apiKey.trim()
                             )
-                            onDismiss()
+                            if (saved) onDismiss()
                         }
                     }
                 }

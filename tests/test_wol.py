@@ -47,6 +47,17 @@ class WakeTests(unittest.TestCase):
                          [global_ip, "10.0.1.255", "192.168.1.255"])
 
     @patch("server.wol.socket.socket")
+    def test_partial_and_total_failure(self, udp):
+        send = udp.return_value.__enter__.return_value.sendto
+        send.side_effect = [OSError(), 102, OSError(), 102, 102]
+        self.assertEqual(send_wol(MAC, "10.1.2.3", repeat=2), {
+            "targets_sent": ["10.1.2.255:9", "255.255.255.255:9"], "packets_sent": 3,
+        })
+        send.side_effect = OSError("unreachable")
+        with self.assertRaises(OSError):
+            send_wol(MAC, "10.1.2.3")
+
+    @patch("server.wol.socket.socket")
     def test_send(self, udp):
         result = send_wol(MAC, "192.168.1.16", 7, 2)
         udp.assert_called_once_with(socket.AF_INET, socket.SOCK_DGRAM)

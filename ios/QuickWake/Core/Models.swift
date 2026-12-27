@@ -57,6 +57,12 @@ struct WakeHistoryItem: Codable, Identifiable, Equatable {
     var success: Bool
     var message: String
     var timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
+    var serverId: String? = nil
+}
+
+struct LanResult: Decodable {
+    let devices: [OnlineLanDevice]
+    let warning: String?
 }
 
 struct DirectWolSettings: Codable, Identifiable, Equatable {

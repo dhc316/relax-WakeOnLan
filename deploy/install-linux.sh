@@ -7,6 +7,10 @@ app=/opt/quickwake
 for cmd in python3 systemctl ip; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd (requires Python 3 with venv, systemd and iproute2)." >&2; exit 1; }
 done
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
+    echo "QuickWake requires Python 3.12 or newer. Upgrade python3 before installing." >&2
+    exit 1
+fi
 
 umask 022
 install -d -m 755 "$app"

@@ -134,13 +134,13 @@ class Store:
     def record_wake(self, request: WakeRequest, success: bool, message: str) -> dict:
         with self._connection(write=True) as db:
             match = db.execute(
-                "SELECT id, name FROM devices WHERE id=? OR mac=? "
+                "SELECT id, name FROM devices WHERE mac=? "
                 "ORDER BY (id=?) DESC, rowid DESC LIMIT 1",
-                (request.device_id, request.mac, request.device_id),
+                (request.mac, request.device_id),
             ).fetchone()
             entry = {
                 "id": str(uuid4()),
-                "device_id": match["id"] if match else request.device_id,
+                "device_id": match["id"] if match else None,
                 "device_name": request.device_name or (match["name"] if match else ""),
                 "mac": request.mac, "ip": request.ip or "", "port": request.port,
                 "mode": "server", "success": success, "message": message, "timestamp": now_iso(),

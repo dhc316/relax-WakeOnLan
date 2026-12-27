@@ -14,6 +14,7 @@ services:
       WOL_PORT: "${WOL_PORT:-8787}"
       WOL_PASSWORD: "${WOL_PASSWORD:-}"
       WOL_API_KEY: "${WOL_API_KEY:-}"
-      # Disable if clients can supply untrusted forwarding headers directly.
-      WOL_TRUST_PROXY: "${WOL_TRUST_PROXY:-true}"
+      # Enable only behind a reverse proxy; list its direct peer addresses.
+      WOL_TRUST_PROXY: "${WOL_TRUST_PROXY:-false}"
+      WOL_TRUSTED_PROXIES: "${WOL_TRUSTED_PROXIES:-127.0.0.1,::1}"
     restart: unless-stopped

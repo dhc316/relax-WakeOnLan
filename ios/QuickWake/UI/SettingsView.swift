@@ -96,9 +96,9 @@ struct SettingsView: View {
                                 Spacer()
                                 Button(locale.text("保存参数", "Save Settings")) {
                                     vm.updateDirectSettings(
-                                        broadcast: broadcast.isEmpty ? "255.255.255.255" : broadcast,
-                                        port: Int(portText) ?? 9,
-                                        repeatCount: Int(repeatText) ?? 3
+                                        broadcast: broadcast.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        port: Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1,
+                                        repeatCount: Int(repeatText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
                                     )
                                 }
                                 .font(.system(size: 14, weight: .semibold))

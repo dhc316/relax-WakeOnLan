@@ -122,6 +122,110 @@ class AppViewModelTest {
         assertEquals(1, vm.uiState.value.history.size)
     }
 
+    @Test fun validationAndMissingRoutesNeverSend() {
+        val vm = model()
+        assertFalse(vm.upsertServer(null, "Home", "ftp://host", "key"))
+        assertFalse(vm.upsertServer(null, "Home", "http://host", " "))
+        assertFalse(vm.upsertServer(null, "Home", "http://host", "bad key"))
+        assertTrue(vm.uiState.value.servers.isEmpty())
+        assertFalse(vm.updateDirectSettings("invalid", 9, 1))
+        assertFalse(vm.updateDirectSettings("10.0.0.255", 0, 1))
+        assertTrue(vm.updateDirectSettings("10.0.0.255", 7, 2))
+        vm.wakeOnlineDevice(OnlineLanDevice("10.0.0.2", mac, "NAS"))
+        assertNotNull(vm.uiState.value.toastMessage)
+        assertEquals(WakeVisualState.IDLE, vm.uiState.value.wakeState)
+    }
+
+    @Test fun replayResolvesExactIdOrUniqueLegacyNameWithoutChangingActiveServer() = runTest {
+        MockWebServer().use { http ->
+            http.start()
+            val home = ServerProfile("home", "Home", http.url("/home").toString(), "key")
+            val other = home.copy(id = "other", name = "Other", baseUrl = http.url("/other").toString())
+            storage.save(AppUiState(servers = listOf(home, other), activeServerId = other.id))
+            val vm = model()
+            val legacy = WakeHistoryItem("h", "NAS", mac, "10.0.0.2", 7, WakeMode.SERVER,
+                "Home", true, "ok", 1L)
+            vm.replayHistory(legacy.copy(serverId = "deleted"))
+            assertTrue(vm.uiState.value.toastMessage.orEmpty().contains("服务端"))
+            assertEquals(WakeVisualState.IDLE, vm.uiState.value.wakeState)
+            listOf(legacy, legacy.copy(serverId = home.id, serverName = other.name)).forEach { item ->
+                http.enqueue(MockResponse().setBody("""{"ok":true,"packets_sent":3}"""))
+                vm.replayHistory(item)
+                val state = vm.uiState.first { it.wakeState != WakeVisualState.SENDING }
+                assertEquals(WakeVisualState.SUCCESS, state.wakeState)
+                assertEquals("/home/api/wake", http.takeRequest().path)
+                assertEquals(home.id, storage.load().history.first().serverId)
+                assertEquals(other.id, state.activeServerId)
+                assertEquals(WakeMode.DIRECT, state.mode)
+            }
+        }
+    }
+
+    @Test fun onlineWakeIgnoresDirectModeAndPreservesLocalTimestamp() = runTest {
+        MockWebServer().use { http ->
+            http.start()
+            val vm = model()
+            vm.updateDraftMac(mac)
+            vm.saveCurrentDraft()
+            http.enqueue(MockResponse().setBody("""{"devices":[{"id":"s1","name":"NAS","mac":"$mac","port":7}]}"""))
+            http.enqueue(MockResponse().setBody("""{"devices":[],"warning":"limited"}"""))
+            assertTrue(vm.upsertServer("s", "Home", http.url("/").toString(), "key"))
+            assertEquals("limited", vm.uiState.first { !it.isRefreshingServer }.lanWarning)
+            http.enqueue(MockResponse().setBody("""{"ok":true,"packets_sent":3}"""))
+            repeat(2) { http.enqueue(MockResponse().setBody("""{"devices":[]}""")) }
+            val online = OnlineLanDevice("10.0.0.2", mac, "PC", savedDeviceId = "s1")
+            vm.wakeOnlineDevice(online)
+            val state = vm.uiState.first { it.history.isNotEmpty() && !it.isRefreshingServer }
+            assertEquals(WakeMode.DIRECT, state.mode)
+            assertEquals(WakeMode.SERVER, state.history.single().mode)
+            assertEquals("s", storage.load().history.single().serverId)
+            assertNull(state.savedDevices.single().lastWokenAt)
+            assertNull(state.lanWarning)
+            repeat(2) { http.takeRequest() }
+            val body = JSONObject(http.takeRequest().body.readUtf8())
+            assertEquals(7, body.getInt("port"))
+            assertEquals("s1", body.getString("device_id"))
+            vm.selectOnlineDevice(online.copy(savedDeviceId = null))
+            repeat(2) { http.enqueue(MockResponse().setBody("""{"devices":[]}""")) }
+            assertTrue(vm.upsertServer("s", "Home", http.url("/changed").toString(), "key"))
+            assertEquals("", vm.uiState.first { !it.isRefreshingServer }.draftMac)
+            vm.selectSavedDevice(state.savedDevices.single())
+            assertEquals(WakeMode.DIRECT, vm.uiState.value.mode)
+        }
+    }
+
+    @Test fun directReplayDoesNotDependOnConfiguredServer() = runTest {
+        val vm = model(WolSender { })
+        vm.setMode(WakeMode.SERVER)
+        vm.replayHistory(WakeHistoryItem("d", "PC", mac, "10.0.0.255", 7,
+            WakeMode.DIRECT, null, true, "ok", 1L))
+        val state = vm.uiState.first { it.wakeState != WakeVisualState.SENDING }
+        assertEquals(WakeMode.SERVER, state.mode)
+        assertEquals(WakeMode.DIRECT, state.history.single().mode)
+        assertTrue(state.history.single().success)
+    }
+
+    @Test fun rapidSaveCreatesOnce() = runTest {
+        MockWebServer().use { http ->
+            http.start()
+            val vm = model()
+            val device = """{"id":"s1","name":"NAS","mac":"$mac"}"""
+            repeat(2) { http.enqueue(MockResponse().setBody("""{"devices":[]}""")) }
+            vm.upsertServer("s", "Home", http.url("/").toString(), "key")
+            vm.uiState.first { !it.isRefreshingServer }
+            vm.selectOnlineDevice(OnlineLanDevice("10.0.0.2", mac, "NAS"))
+            http.enqueue(MockResponse().setBody("""{"device":$device}"""))
+            http.enqueue(MockResponse().setBody("""{"devices":[$device]}"""))
+            http.enqueue(MockResponse().setBody("""{"devices":[]}"""))
+            vm.saveCurrentDraft()
+            vm.saveCurrentDraft()
+            vm.uiState.first { it.selectedDeviceId == "s1" && !it.isRefreshingServer }
+            assertEquals(5, http.requestCount)
+            repeat(2) { http.takeRequest() }
+            assertEquals("POST", http.takeRequest().method)
+        }
+    }
+
     @Test fun serverWakeUsesServerIdAndRefreshesBothLists() = runTest {
         MockWebServer().use { http ->
             http.start()

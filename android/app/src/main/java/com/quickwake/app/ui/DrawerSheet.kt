@@ -261,6 +261,16 @@ fun DrawerSheet(
                                 q.isEmpty() || it.hostname.lowercase().contains(q) ||
                                     it.mac.lowercase().contains(q) || it.ip.lowercase().contains(q)
                             }
+                            state.lanWarning?.takeIf { it.isNotBlank() }?.let { warn ->
+                                item {
+                                    Text(
+                                        text = s.tr(warn),
+                                        fontSize = 12.sp,
+                                        color = Ink.Danger,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                             if (srvDevs.isEmpty() && onlineDevs.isEmpty()) {
                                 item { EmptyHint(s.emptyServerDevices) }
                             }
@@ -286,7 +296,12 @@ fun DrawerSheet(
                                                 Text(dev.name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
                                                 Text("${dev.mac} · ${dev.ip}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = Ink.Muted)
                                             }
-                                            TinyTag(s.serverTag)
+                                            IconButton(onClick = { onRenameSaved(dev) }, modifier = Modifier.size(32.dp)) {
+                                                Glyph("edit", modifier = Modifier.size(16.dp), tint = Ink.Muted)
+                                            }
+                                            IconButton(onClick = { onDeleteSaved(dev) }, modifier = Modifier.size(32.dp)) {
+                                                Glyph("trash", modifier = Modifier.size(16.dp), tint = Ink.Muted)
+                                            }
                                         }
                                     }
                                 }

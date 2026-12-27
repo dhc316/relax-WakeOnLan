@@ -220,9 +220,9 @@ fun SettingsScreen(
                         }
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                             PrimaryPillButton(s.saveParamsBtn) {
-                                val p = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 9
-                                val r = repeatText.toIntOrNull()?.coerceIn(1, 10) ?: 3
-                                onSaveDirectSettings(broadcast.ifBlank { "255.255.255.255" }, p, r)
+                                val p = portText.trim().toIntOrNull() ?: -1
+                                val r = repeatText.trim().toIntOrNull() ?: -1
+                                onSaveDirectSettings(broadcast.trim(), p, r)
                             }
                         }
                     }

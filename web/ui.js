@@ -274,6 +274,7 @@
               <div class="row-desc mono">${escapeHtml(s.url)}</div>
             </div>
             <div class="row-actions">
+              <button class="tag-btn" type="button" data-server-edit="${escapeHtml(s.id)}">${escapeHtml(t("editBtn"))}</button>
               <button class="tag-btn is-accent" type="button" data-server-use="${escapeHtml(s.id)}">${escapeHtml(t("connectBtn"))}</button>
               <button class="item-icon-btn is-danger" type="button" data-server-del="${escapeHtml(s.id)}" title="${escapeHtml(t("tooltipDelete"))}">
                 <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M4 6H20M9 6V3H15V6M6 6L7 21H17L18 6"/></svg>
@@ -604,6 +605,7 @@
     });
 
     $("btn-add-server").addEventListener("click", () => {
+      $("server-modal-title").textContent = t("modalServerTitle");
       $("server-edit-id").value = "";
       $("server-name-input").value = "";
       $("server-url-input").value = "";
@@ -628,16 +630,30 @@
     });
     $("server-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      await core.saveRemoteServer({
+      const saved = await core.saveRemoteServer({
         id: $("server-edit-id").value || undefined,
         name: $("server-name-input").value.trim(),
         url: $("server-url-input").value.trim(),
         apiKey: $("server-key-input").value.trim(),
       });
-      $("server-modal").hidden = true;
+      if (saved) $("server-modal").hidden = true;
     });
 
     $("settings-servers-list").addEventListener("click", (e) => {
+      const editBtn = e.target.closest("[data-server-edit]");
+      if (editBtn) {
+        const srv = core.getState().servers.find((s) => s.id === editBtn.dataset.serverEdit);
+        if (srv) {
+          $("server-modal-title").textContent = t("modalServerEditTitle");
+          $("server-edit-id").value = srv.id;
+          $("server-name-input").value = srv.name || "";
+          $("server-url-input").value = srv.url || "";
+          $("server-key-input").value = srv.apiKey || "";
+          $("server-test-result").hidden = true;
+          $("server-modal").hidden = false;
+        }
+        return;
+      }
       const useBtn = e.target.closest("[data-server-use]");
       if (useBtn) {
         core.selectRemoteServer(useBtn.dataset.serverUse);
@@ -651,7 +667,11 @@
     });
 
     $("btn-open-password-modal").addEventListener("click", () => {
-      $("pw-current").value = "";
+      const hasPw = core.getState().hasPassword !== false;
+      const curInput = $("pw-current");
+      curInput.value = "";
+      curInput.required = hasPw;
+      curInput.closest(".field-group").hidden = !hasPw;
       $("pw-new").value = "";
       $("password-modal").hidden = false;
     });

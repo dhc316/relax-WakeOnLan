@@ -41,6 +41,7 @@ class LocalStorage internal constructor(
                 JSONObject().put("id", it.id).put("deviceName", it.deviceName)
                     .put("mac", it.mac).put("ip", it.ip).put("port", it.port)
                     .put("mode", it.mode.name).put("serverName", it.serverName)
+                    .put("serverId", it.serverId)
                     .put("success", it.success).put("message", it.message).put("timestampMs", it.timestampMs)
             }))
         write(json.toString())
@@ -75,7 +76,8 @@ class LocalStorage internal constructor(
                 WakeHistoryItem(
                     it.getString("id"), it.getString("deviceName"), it.getString("mac"), it.getString("ip"),
                     it.getInt("port"), WakeMode.valueOf(it.getString("mode")), it.textOrNull("serverName"),
-                    it.getBoolean("success"), it.getString("message"), it.getLong("timestampMs")
+                    it.getBoolean("success"), it.getString("message"), it.getLong("timestampMs"),
+                    it.textOrNull("serverId")
                 )
             }.take(HISTORY_LIMIT)
         )

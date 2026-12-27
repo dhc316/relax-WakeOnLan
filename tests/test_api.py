@@ -34,7 +34,8 @@ class ApiTests(unittest.TestCase):
         error = response.json()["error"]
         self.assertEqual(set(error), {"code", "message"})
         self.assertIn(error["code"], {"UNAUTHORIZED", "INVALID_MAC", "INVALID_IP", "NOT_FOUND",
-                                      "RATE_LIMITED", "SETUP_ALREADY_DONE", "INTERNAL_ERROR"})
+                                      "RATE_LIMITED", "SETUP_ALREADY_DONE", "INTERNAL_ERROR",
+                                      "INVALID_CURRENT_PASSWORD"})
         self.assertTrue(error["message"])
         if code:
             self.assertEqual(error["code"], code)
@@ -140,6 +141,21 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(client.delete("/api/history").json(), {"cleared": True})
         self.assertEqual(client.get("/api/history").json(), {"history": []})
 
+    @patch("server.wol.socket")
+    def test_wake_mismatched_id(self, udp):
+        wrong = self.add_device()
+        body = {"device_id": wrong["id"], "mac": "0011.2233.4455"}
+        entry = self.client.post("/api/wake", json=body).json()["history_entry"]
+        self.assertIsNone(entry["device_id"])
+        right = self.client.post("/api/devices", json={
+            "name": "target", "mac": "00:11:22:33:44:55",
+        }).json()["device"]
+        entry = self.client.post("/api/wake", json=body).json()["history_entry"]
+        self.assertEqual(entry["device_id"], right["id"])
+        times = {d["id"]: d["last_woken_at"] for d in self.app.state.store.devices()}
+        self.assertIsNone(times[wrong["id"]])
+        self.assertEqual(times[right["id"]], entry["timestamp"])
+
     @patch("server.wol.send_wol", side_effect=PermissionError("private details"))
     def test_wake_failure(self, send):
         self.add_device()
@@ -183,7 +199,7 @@ class ApiTests(unittest.TestCase):
         info = response.json()
         self.assertEqual(info, {
             "hostname": info["hostname"], "platform": "linux", "host": "0.0.0.0", "port": 8787,
-            "lan_urls": ["http://192.168.1.8:8787"], "api_key": "test-key",
+            "lan_urls": ["http://192.168.1.8:8787"], "api_key": "test-key", "has_password": False,
             "default_broadcast": "255.255.255.255", "default_port": 9, "default_repeat": 3,
         })
         new = {"default_broadcast": "10.0.1.255", "default_port": 7, "default_repeat": 2}

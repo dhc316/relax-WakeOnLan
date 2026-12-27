@@ -101,10 +101,13 @@ struct ServerApiClient {
     }
 
     func fetchOnlineLanDevices(server: ServerProfile, refresh: Bool = false) async throws -> [OnlineLanDevice] {
-        struct Response: Decodable { let devices: [OnlineLanDevice] }
-        let result: Response = try await request(server, "lan/devices",
+        try await fetchLan(server: server, refresh: refresh).devices
+    }
+
+    func fetchLan(server: ServerProfile, refresh: Bool = false, scan: Bool = false) async throws -> LanResult {
+        if scan { return try await request(server, "lan/scan", method: "POST") }
+        return try await request(server, "lan/devices",
             query: [URLQueryItem(name: "refresh", value: String(refresh))])
-        return result.devices
     }
 
     func fetchHistory(server: ServerProfile) async throws -> [WakeHistoryItem] {
@@ -119,7 +122,7 @@ struct ServerApiClient {
         return try result.history.map {
             WakeHistoryItem(id: $0.id, deviceName: $0.deviceName, mac: $0.mac, ip: $0.ip, port: $0.port,
                             mode: $0.mode, serverName: server.name, success: $0.success, message: $0.message,
-                            timestampMs: try Self.milliseconds($0.timestamp))
+                            timestampMs: try Self.milliseconds($0.timestamp), serverId: server.id)
         }
     }
 

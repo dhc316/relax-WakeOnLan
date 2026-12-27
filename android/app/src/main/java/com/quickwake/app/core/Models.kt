@@ -44,8 +44,11 @@ data class WakeHistoryItem(
     val serverName: String? = null,
     val success: Boolean,
     val message: String,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val serverId: String? = null
 )
+
+data class LanResult(val devices: List<OnlineLanDevice>, val warning: String? = null)
 
 data class DirectWolSettings(
     val defaultBroadcast: String = "255.255.255.255",
@@ -73,7 +76,8 @@ data class AppUiState(
     val isScanningLan: Boolean = false,
     val serverStatusText: String = "未连接服务端",
     val serverConnected: Boolean = false,
-    val toastMessage: String? = null
+    val toastMessage: String? = null,
+    val lanWarning: String? = null
 ) {
     val activeServer: ServerProfile?
         get() = servers.firstOrNull { it.id == activeServerId } ?: servers.firstOrNull()

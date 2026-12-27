@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import socket
@@ -41,6 +42,27 @@ class DesktopTests(unittest.TestCase):
         with socket.socket() as probe:
             probe.settimeout(1)
             self.assertNotEqual(probe.connect_ex((host, health["port"])), 0)
+
+    def test_window_reuses_live_instance_only(self):
+        webview = Mock()
+        with desktop.embedded_server("127.0.0.1", 0) as (bridge, thread):
+            args = ["--host", "127.0.0.1", "--port", bridge.url.rsplit(":", 1)[1]]
+            with patch.dict(sys.modules, webview=webview):
+                desktop.main(args)
+            self.assertEqual(webview.create_window.call_args.args[1], bridge.url)
+            self.assertTrue(thread.is_alive())
+            with self.assertRaises(OSError):
+                desktop.main([*args, "--headless"])
+
+    @patch.object(desktop.socket, "create_server", side_effect=OSError(errno.EADDRINUSE, "busy"))
+    @patch.object(desktop, "HTTPConnection")
+    def test_unrelated_instance_rejected(self, connection, bind):
+        response = connection.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = b'{"app":"other","status":"ok"}'
+        with self.assertRaises(OSError):
+            desktop.main([])
+        connection.return_value.request.assert_called_once_with("GET", "/api/health")
 
     def test_window_close(self):
         webview = Mock()
