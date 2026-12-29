@@ -158,4 +158,23 @@ class ServerApiClient(client: OkHttpClient = OkHttpClient()) {
         json.optJSONObject("history_entry")?.textOrNull("message")
             ?: "已通过服务端发送 ${json.getInt("packets_sent")} 个魔术包"
     }
+
+    suspend fun probeHost(server: ServerProfile, ip: String): Result<Boolean> = request {
+        val body = JSONObject().put("ip", ip).put("timeout", 1.2)
+        server.call("probe", "POST", body).optBoolean("online", false)
+    }
+
+    suspend fun fetchDeviceStatuses(server: ServerProfile): Result<Map<String, Boolean>> = request {
+        val statuses = server.call("devices/status").optJSONObject("statuses") ?: return@request emptyMap()
+        val result = mutableMapOf<String, Boolean>()
+        val keys = statuses.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            val entry = statuses.optJSONObject(id) ?: continue
+            if (entry.optBoolean("checked", false)) {
+                result[id] = entry.optBoolean("online", false)
+            }
+        }
+        result
+    }
 }

@@ -131,7 +131,12 @@ fun HomeScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            HeroPowerButton(wakeState = state.wakeState, onClick = onWakeClick)
+            HeroPowerButton(
+                wakeState = state.wakeState,
+                isWaitingOnline = state.isWaitingOnline,
+                hostConfirmedOnline = state.hostConfirmedOnline,
+                onClick = onWakeClick
+            )
 
             Spacer(Modifier.height(14.dp))
 
@@ -210,7 +215,12 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HeroPowerButton(wakeState: WakeVisualState, onClick: () -> Unit) {
+private fun HeroPowerButton(
+    wakeState: WakeVisualState,
+    isWaitingOnline: Boolean,
+    hostConfirmedOnline: Boolean,
+    onClick: () -> Unit
+) {
     val s = LocalStrings.current
     val infinite = rememberInfiniteTransition(label = "wakePulse")
     val pulseScale by infinite.animateFloat(
@@ -250,7 +260,7 @@ private fun HeroPowerButton(wakeState: WakeVisualState, onClick: () -> Unit) {
     )
 
     Box(modifier = Modifier.size(192.dp), contentAlignment = Alignment.Center) {
-        if (wakeState == WakeVisualState.SENDING) {
+        if (wakeState == WakeVisualState.SENDING || isWaitingOnline) {
             Box(
                 modifier = Modifier
                     .size(174.dp)
@@ -278,11 +288,13 @@ private fun HeroPowerButton(wakeState: WakeVisualState, onClick: () -> Unit) {
                 Glyph(name = "power", modifier = Modifier.size(48.dp), tint = Color.White, description = s.wakeBtnIdle)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = when (wakeState) {
-                        WakeVisualState.SENDING -> s.wakeBtnSending
-                        WakeVisualState.SUCCESS -> s.wakeBtnSuccess
-                        WakeVisualState.ERROR -> s.wakeBtnRetry
-                        WakeVisualState.IDLE -> s.wakeBtnIdle
+                    text = when {
+                        wakeState == WakeVisualState.SENDING -> s.wakeBtnSending
+                        isWaitingOnline -> s.wakeBtnWaiting
+                        hostConfirmedOnline -> s.wakeBtnOnline
+                        wakeState == WakeVisualState.SUCCESS -> s.wakeBtnSuccess
+                        wakeState == WakeVisualState.ERROR -> s.wakeBtnRetry
+                        else -> s.wakeBtnIdle
                     },
                     color = Color.White,
                     fontSize = 13.5.sp,

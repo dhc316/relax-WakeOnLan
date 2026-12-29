@@ -77,7 +77,10 @@ data class AppUiState(
     val serverStatusText: String = "未连接服务端",
     val serverConnected: Boolean = false,
     val toastMessage: String? = null,
-    val lanWarning: String? = null
+    val lanWarning: String? = null,
+    val deviceStatuses: Map<String, Boolean> = emptyMap(),
+    val isWaitingOnline: Boolean = false,
+    val hostConfirmedOnline: Boolean = false
 ) {
     val activeServer: ServerProfile?
         get() = servers.firstOrNull { it.id == activeServerId } ?: servers.firstOrNull()

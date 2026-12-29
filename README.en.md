@@ -104,8 +104,10 @@ flowchart LR
 ## Key Features
 
 - **Full Bilingual Support (English / 中文)**: Automatic system locale detection plus instant in-app switching on WebUI, Windows Desktop, Android, and iOS.
-- **Simple, Hardened Authentication**: First-run admin password setup, HMAC-SHA256 session tokens, rotatable `qw_` API Keys, login brute-force rate limiting (10 attempts / 5 min), and reverse-proxy `X-Forwarded-For` support.
-- **Reliable Multi-Target Magic Packets**: Accepts any MAC format (`:`, `-`, `.`, or bare 12 hex digits) and broadcasts multiple packets to the target IP, derived `/24` subnet broadcast, and `255.255.255.255`.
+- **Live Post-Wake Online Confirmation (Zero-Root TCP Probe)**: After waking a unicast host IP, the app automatically polls for host reachability (TCP connect or TCP RST) and confirms when the machine is actually online, plus live online indicators in your saved devices list.
+- **Windows System Tray & Auto-Start**: Closing the Windows desktop window minimizes it to the system tray so the LAN relay & WebUI stay alive 24/7, with one-click Start-with-Windows toggle in the tray menu.
+- **Multi-NIC Accurate Subnet Broadcast (VPN / Clash / Docker / non-`/24` Safe)**: Reads real interface netmasks and binds UDP broadcasts per active physical LAN adapter so virtual/VPN routes never swallow magic packets.
+- **Hardened Authentication & First-Run Setup Guard**: Fresh uninitialized servers restrict `/api/auth/setup` to localhost/LAN by default to prevent public hijacking (configurable via `WOL_PASSWORD` or `WOL_ALLOW_REMOTE_SETUP=true`), alongside rotatable `qw_` API Keys (revoking old key sessions), login rate limiting, and `WOL_TRUSTED_PROXIES`.
 - **LAN Online Device Discovery**: Cross-platform ARP table parsing (`arp -a` on Windows, `/proc/net/arp` & `ip neigh` on Linux/Docker) with optional lightweight active scan.
 - **Device Management & History**: Save, rename, search, quick-switch devices, and re-wake directly from wake history.
 

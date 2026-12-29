@@ -51,6 +51,12 @@
         mac, ip, port, device_id, device_name, repeat,
       }),
       getDevices: () => request("/devices"),
+      getDeviceStatuses: () => request("/devices/status"),
+      probeHost: (ip, ports, timeout) => request("/probe", "POST", {
+        ip,
+        ...(ports !== undefined ? { ports } : {}),
+        ...(timeout !== undefined ? { timeout } : {}),
+      }),
       createDevice: (payload) => request("/devices", "POST", payload),
       updateDevice: (id, payload) => request(devicePath(id), "PUT", payload),
       deleteDevice: (id) => request(devicePath(id), "DELETE"),

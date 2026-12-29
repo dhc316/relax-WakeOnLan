@@ -219,6 +219,16 @@ fun DrawerSheet(
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val online = state.deviceStatuses[dev.id]
+                                        if (online != null) {
+                                            Box(
+                                                Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (online) Ink.Green else Ink.Muted.copy(alpha = 0.45f))
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                        }
                                         Column(Modifier.weight(1f)) {
                                             Text(
                                                 text = dev.name.ifBlank { s.unnamedDevice },

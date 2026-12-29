@@ -106,7 +106,9 @@
 
     if (currentTab === "saved") {
       sectionLabel.textContent = t("savedSection", state.savedDevices.length);
-      secondaryBtn.hidden = true;
+      secondaryBtn.hidden = state.savedDevices.length === 0;
+      secondaryBtn.textContent = state.checkingStatuses ? t("checkingStatus") : t("checkStatus");
+      secondaryBtn.disabled = !!state.checkingStatuses;
 
       const items = state.savedDevices.filter((d) => {
         if (!q) return true;
@@ -125,10 +127,14 @@
       listEl.innerHTML = items
         .map((d) => {
           const selected = state.selectedDeviceId === d.id ? " is-selected" : "";
+          const st = state.deviceStatuses?.[d.id];
+          const dotHtml = st?.checked
+            ? `<span class="status-dot ${st.online ? "is-online" : ""}" title="${st.online ? "Online" : "Offline"}"></span>`
+            : "";
           return `
             <div class="drawer-item${selected}" data-action="select-saved" data-id="${escapeHtml(d.id)}">
               <div class="drawer-item-body">
-                <div class="drawer-item-title">${escapeHtml(d.name || t("unnamedDevice"))}</div>
+                <div class="drawer-item-title">${dotHtml}<span>${escapeHtml(d.name || t("unnamedDevice"))}</span></div>
                 <div class="drawer-item-sub mono">${escapeHtml(d.mac)} · ${escapeHtml(d.ip || t("autoBroadcast"))}</div>
               </div>
               <div class="drawer-item-actions">
@@ -341,9 +347,13 @@
     if (state.wakeStatus === "sending") {
       orbit.classList.add("is-sending");
       $("power-button-label").textContent = t("heroBtnSending");
+    } else if (state.wakeProbeState === "waiting") {
+      orbit.classList.add("is-sending");
+      $("power-button-label").textContent = t("heroBtnWaiting");
     } else if (state.wakeStatus === "success") {
       orbit.classList.add("is-success");
-      $("power-button-label").textContent = t("heroBtnSuccess");
+      $("power-button-label").textContent =
+        state.wakeProbeState === "online" ? t("heroBtnOnline") : t("heroBtnSuccess");
     } else if (state.wakeStatus === "error") {
       orbit.classList.add("is-error");
       $("power-button-label").textContent = t("heroBtnError");
@@ -451,7 +461,9 @@
     });
 
     $("btn-drawer-secondary").addEventListener("click", () => {
-      if (currentTab === "lan") {
+      if (currentTab === "saved") {
+        core.refreshDeviceStatuses?.();
+      } else if (currentTab === "lan") {
         core.scanLan();
       } else if (currentTab === "history") {
         core.clearHistory();

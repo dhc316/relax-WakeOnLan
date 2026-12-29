@@ -41,8 +41,12 @@
       fillTargetPrompt: "请填写目标设备",
       heroBtnIdle: "一键唤醒",
       heroBtnSending: "发送中...",
+      heroBtnWaiting: "等待上线",
+      heroBtnOnline: "已上线",
       heroBtnSuccess: "已唤醒",
       heroBtnError: "发送失败",
+      checkStatus: "检测在线",
+      checkingStatus: "检测中...",
       heroStatusDefault: "点击发送魔术包唤醒目标主机",
       namePlaceholder: "输入设备名称（可随时重命名）",
       counterNew: "新建",
@@ -161,8 +165,12 @@
       fillTargetPrompt: "Enter target device",
       heroBtnIdle: "Wake Up",
       heroBtnSending: "Sending...",
+      heroBtnWaiting: "Booting...",
+      heroBtnOnline: "Online",
       heroBtnSuccess: "Sent",
       heroBtnError: "Failed",
+      checkStatus: "Check Online",
+      checkingStatus: "Checking...",
       heroStatusDefault: "Tap to send a Wake-on-LAN magic packet",
       namePlaceholder: "Device name (editable anytime)",
       counterNew: "New",
@@ -290,6 +298,10 @@
       "密码或 API Key 错误": "Invalid password or API Key",
       "Current password is incorrect": "Current password is incorrect",
       "原服务端已删除或无法唯一匹配，无法重放": "Original server was deleted; cannot replay",
+      "魔术包已发送，正在等待主机上线...": "Magic packet sent, waiting for host to come online...",
+      "主机已上线": "Host is online!",
+      "魔术包已发送（主机暂未响应探测）": "Magic packet sent (host did not reply to probe yet)",
+      "魔术包已发送": "Magic packet sent",
     };
     if (exact[raw]) return exact[raw];
     if (currentLang === "zh") {
@@ -297,6 +309,8 @@
         "Current password is incorrect": "当前密码不正确",
         "Device not found": "未找到该设备",
         "Too many login attempts": "登录失败次数过多，请稍后再试",
+        "Initial password setup is restricted to localhost or LAN unless WOL_ALLOW_REMOTE_SETUP=true":
+          "为防止公网抢注，首次设置密码仅允许在本机或局域网内完成（或通过环境变量 WOL_PASSWORD 预设）",
       };
       if (zhMap[raw]) return zhMap[raw];
     }

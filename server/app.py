@@ -11,11 +11,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from . import __version__, scanner, wol
+from . import __version__, probe, scanner, wol
 from .auth import Auth, key_hint
-from .config import Config, get_lan_ips
+from .config import Config, get_lan_interfaces, get_lan_ips
 from .models import (APIError, ChangePassword, DeviceCreate, DeviceUpdate, Login,
-                     Settings, Setup, WakeRequest, error_envelope)
+                     ProbeRequest, Settings, Setup, WakeRequest, error_envelope)
 from .storage import Store
 
 
@@ -97,12 +97,13 @@ def create_app(config: Config | None = None) -> FastAPI:
             "status": "ok", "app": "Relax WakeOnLan", "version": __version__,
             "platform": config.platform, "auth_required": True,
             "initialized": store.auth_state() is not None,
+            "setup_local_only": not config.allow_remote_setup,
             "hostname": socket.gethostname(), "lan_ips": get_lan_ips(), "port": config.port,
         }
 
     @app.post("/api/auth/setup")
-    def setup(body: Setup):
-        return auth.setup(body.password)
+    def setup(request: Request, body: Setup):
+        return auth.setup(body.password, request)
 
     @app.post("/api/auth/login")
     def login(request: Request, body: Login):
@@ -136,8 +137,14 @@ def create_app(config: Config | None = None) -> FastAPI:
         if "ip" not in body.model_fields_set and defaults["default_broadcast"] != wol.BROADCAST:
             body.ip = defaults["default_broadcast"]
         try:
-            result = wol.send_wol(body.mac, body.ip, body.port, body.repeat,
-                                  get_lan_ips() if not body.ip else None)
+            lan_ips = get_lan_ips()
+            interfaces = get_lan_interfaces()
+            if lan_ips and interfaces and not ({i.ip for i in interfaces} & set(lan_ips)):
+                result = wol.send_wol(body.mac, body.ip, body.port, body.repeat,
+                                      lan_ips=lan_ips if not body.ip else None)
+            else:
+                result = wol.send_wol(body.mac, body.ip, body.port, body.repeat,
+                                      interfaces=interfaces)
         except OSError as exc:
             message = "Failed to send Wake-on-LAN packet"
             store.record_wake(body, False, message)
@@ -149,6 +156,18 @@ def create_app(config: Config | None = None) -> FastAPI:
     @protected.get("/devices")
     def devices():
         return {"devices": store.devices()}
+
+    @protected.get("/devices/status")
+    async def devices_status():
+        saved = await run_in_threadpool(store.devices)
+        interfaces = await run_in_threadpool(get_lan_interfaces)
+        return await probe.probe_devices(saved, interfaces=interfaces)
+
+    @protected.post("/probe")
+    async def probe_target(body: ProbeRequest):
+        interfaces = await run_in_threadpool(get_lan_interfaces)
+        return await probe.probe_host(body.ip, ports=body.ports, timeout=body.timeout,
+                                      interfaces=interfaces)
 
     @protected.post("/devices", status_code=201)
     def add_device(body: DeviceCreate):

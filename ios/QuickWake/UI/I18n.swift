@@ -46,6 +46,9 @@ final class AppLocale: ObservableObject {
             "请输入有效的 MAC 地址": "Please enter a valid MAC address",
             "请输入有效的 IPv4 地址": "Please enter a valid IPv4 address",
             "参数已保存": "Settings saved",
+            "魔术包已发送，正在等待主机上线...": "Packet sent, waiting for host to boot...",
+            "主机已上线": "Host is online!",
+            "魔术包已发送（主机暂未响应探测）": "Packet sent (host did not reply yet)",
         ]
         if let hit = map[raw] { return hit }
         if raw.hasPrefix("连接成功：") {

@@ -24,8 +24,16 @@
   function emptyTarget(port) {
     return {
       ...blankDraft(port), savedDevices: [], lanDevices: [], history: [], lanWarning: null,
+      deviceStatuses: {}, checkingStatuses: false, wakeProbeState: "idle",
       wakeStatus: "idle", wakeMessage: "", scanningLan: false, loading: false, toast: null,
     };
+  }
+
+  function isUnicastProbeIp(ip) {
+    const clean = (ip || "").trim();
+    if (!clean || !isValidIpv4(clean)) return false;
+    const last = Number(clean.split(".")[3]);
+    return last !== 0 && last !== 255 && clean !== "255.255.255.255";
   }
 
   function createQuickWakeCore(options = {}) {
@@ -57,20 +65,26 @@
     } catch { /* Ignore corrupt JSON. */ }
     const activeId = read(ACTIVE);
     let state = {
-      ready: false, health: null, authenticated: false, hasPassword: true, needsSetup: false, authError: null, serverInfo: null,
+      ready: false, health: null, authenticated: false, hasPassword: true, setupLocalOnly: true,
+      needsSetup: false, authError: null, serverInfo: null,
       mode: read(MODE) === "remote" ? "remote" : "local", servers,
       activeServerId: servers.find((s) => s.id === activeId)?.id ?? servers[0]?.id ?? null,
       ...emptyTarget(9),
     };
+    const probeIntervalMs = options.probeIntervalMs ?? 3000;
+    const probeMaxAttempts = options.probeMaxAttempts ?? 15;
     let token = read(TOKEN);
     let admin = null;
     let target = null;
     let remotePort = 9;
     let pendingSave = null;
+    let pendingStatusCheck = null;
     let pendingDeviceWakes = null;
     let authAttempt = 0;
     let toastId = 0;
     let wakeTimer;
+    let probeTimer;
+    let probeRunId = 0;
 
     function subscribe(listener) {
       listeners.add(listener);
@@ -86,13 +100,21 @@
     function defaultPort(mode = state.mode) {
       return mode === "remote" ? remotePort : parsePort(state.serverInfo?.default_port);
     }
+    function cancelWakeProbe(resetUi = false) {
+      ++probeRunId;
+      clearTimeout(probeTimer);
+      if (resetUi && state.wakeProbeState !== "idle") {
+        patch({ wakeProbeState: "idle" });
+      }
+    }
     function logout(authError = null) {
       ++authAttempt;
       clearTimeout(wakeTimer);
+      cancelWakeProbe(false);
       token = admin = target = null;
       persist(TOKEN, null);
       remotePort = 9;
-      pendingSave = pendingDeviceWakes = null;
+      pendingSave = pendingStatusCheck = pendingDeviceWakes = null;
       patch({ ...emptyTarget(9), ready: true, authenticated: false, hasPassword: true, serverInfo: null, authError });
     }
 
@@ -128,7 +150,7 @@
           health = await publicApi.health();
           if (attempt !== authAttempt) return false;
           // Keep the local hostname available to the login prompt even if /me rejects a stale session.
-          patch({ health, needsSetup: !health.initialized });
+          patch({ health, needsSetup: !health.initialized, setupLocalOnly: health.setup_local_only ?? true });
           if (!health.initialized || !token) {
             if (!health.initialized) {
               token = null;
@@ -164,6 +186,7 @@
 
     async function routeTo(mode, activeServerId) {
       clearTimeout(wakeTimer);
+      cancelWakeProbe(false);
       const profile = state.servers.find((s) => s.id === activeServerId);
       target = null;
       if (admin && mode === "local") target = client({ token });
@@ -173,7 +196,7 @@
       persist(MODE, mode);
       persist(ACTIVE, activeServerId);
       remotePort = 9;
-      pendingSave = pendingDeviceWakes = null;
+      pendingSave = pendingStatusCheck = pendingDeviceWakes = null;
       patch({ ...emptyTarget(defaultPort(mode)), mode, activeServerId });
       await refreshAll();
     }
@@ -227,7 +250,32 @@
         );
       }
       await Promise.all(jobs);
-      if (current === target) patch({ loading: false });
+      if (current === target) {
+        patch({ loading: false });
+        if (current && state.savedDevices.length > 0 && options.autoProbeStatuses !== false) {
+          void refreshDeviceStatuses();
+        }
+      }
+    }
+
+    function refreshDeviceStatuses() {
+      const current = target;
+      if (!current) return Promise.resolve();
+      if (pendingStatusCheck) return pendingStatusCheck;
+      patch({ checkingStatuses: true });
+      const req = current.getDeviceStatuses()
+        .then((res) => {
+          if (current !== target) return;
+          patch({ deviceStatuses: res?.statuses || {}, checkingStatuses: false });
+        })
+        .catch(() => {
+          if (current === target) patch({ checkingStatuses: false });
+        })
+        .finally(() => {
+          if (pendingStatusCheck === req) pendingStatusCheck = null;
+        });
+      pendingStatusCheck = req;
+      return req;
     }
 
     async function scanLan() {
@@ -321,10 +369,52 @@
       }, false);
     }
 
-    function finishWake(wakeStatus, wakeMessage) {
-      patch({ wakeStatus, wakeMessage });
-      wakeTimer = setTimeout(() => patch({ wakeStatus: "idle", wakeMessage: "" }), 3000);
+    function finishWake(wakeStatus, wakeMessage, wakeProbeState = "idle") {
+      clearTimeout(wakeTimer);
+      patch({ wakeStatus, wakeMessage, wakeProbeState });
+      wakeTimer = setTimeout(() => patch({ wakeStatus: "idle", wakeMessage: "", wakeProbeState: "idle" }), 3000);
       wakeTimer.unref?.();
+    }
+    function startWakeProbe(api, ip, deviceId, initialMessage) {
+      if (!api || !isUnicastProbeIp(ip)) return false;
+      const runId = ++probeRunId;
+      clearTimeout(probeTimer);
+      clearTimeout(wakeTimer);
+      patch({ wakeStatus: "success", wakeProbeState: "waiting", wakeMessage: initialMessage || "魔术包已发送，正在等待主机上线..." });
+
+      let attempts = 0;
+      const poll = async () => {
+        if (runId !== probeRunId || api !== target) return;
+        attempts += 1;
+        try {
+          const res = await api.probeHost(ip);
+          if (runId !== probeRunId || api !== target) return;
+          if (res?.online) {
+            const nextStatuses = deviceId
+              ? { ...state.deviceStatuses, [deviceId]: res }
+              : state.deviceStatuses;
+            patch({ deviceStatuses: nextStatuses });
+            finishWake("success", "主机已上线", "online");
+            return;
+          }
+        } catch {
+          // Older server without /api/probe or transient error: fall back cleanly.
+          if (runId !== probeRunId || api !== target) return;
+          if (attempts === 1) {
+            finishWake("success", "魔术包已发送", "idle");
+            return;
+          }
+        }
+        if (attempts >= probeMaxAttempts) {
+          finishWake("success", "魔术包已发送（主机暂未响应探测）", "timeout");
+          return;
+        }
+        probeTimer = setTimeout(poll, probeIntervalMs);
+        probeTimer.unref?.();
+      };
+      probeTimer = setTimeout(poll, probeIntervalMs);
+      probeTimer.unref?.();
+      return true;
     }
     function wakeCurrent() {
       const draft = currentDevice();
@@ -333,11 +423,15 @@
       return wakeDevice(draft);
     }
     async function wakeDevice(device) {
-      if (state.wakeStatus === "sending") return false;
+      if (state.wakeStatus === "sending" && state.wakeProbeState !== "waiting") return false;
       clearTimeout(wakeTimer);
-      patch({ wakeStatus: "sending", wakeMessage: "正在发送魔术包…" });
-      return perform(target, (api) => {
+      cancelWakeProbe(false);
+      const current = target;
+      let validatedIp = "";
+      patch({ wakeStatus: "sending", wakeProbeState: "idle", wakeMessage: "正在发送魔术包…" });
+      return perform(current, (api) => {
         const { name, mac, ip, port } = validatedDevice(device);
+        validatedIp = ip;
         // Omit unspecified remote defaults so the relay applies its own settings.
         return api.wake({ mac, ip: ip || undefined, port, device_id: device.id, device_name: name,
           repeat: state.mode === "local" ? state.serverInfo?.default_repeat ?? 3 : undefined });
@@ -347,7 +441,12 @@
           const savedDevices = markWoken(state.savedDevices, entry);
           patch({ savedDevices, history: [entry, ...state.history.filter((h) => h.id !== entry.id)].slice(0, 50) });
         }
-        finishWake("success", entry?.message || "已发送 " + packets_sent + " 个魔术包");
+        const initialMsg = entry?.message || "已发送 " + packets_sent + " 个魔术包";
+        const probeIp = validatedIp || entry?.ip || "";
+        const startedProbe = options.enablePostWakeProbe !== false && startWakeProbe(current, probeIp, entry?.device_id || device.id, initialMsg);
+        if (!startedProbe) {
+          finishWake("success", initialMsg);
+        }
         return true;
       }, false, (message) => finishWake("error", message));
     }
@@ -428,7 +527,7 @@
         if (mode !== state.mode) await routeTo(mode, state.activeServerId);
       },
       setDraft, selectDevice, selectLanDevice, newBlankDevice, saveCurrentDevice, renameDevice, deleteDevice,
-      wakeCurrent, wakeDevice, refreshAll, scanLan, clearHistory,
+      wakeCurrent, wakeDevice, refreshAll, refreshDeviceStatuses, cancelWakeProbe, scanLan, clearHistory,
       saveRemoteServer, deleteRemoteServer, selectRemoteServer, testRemoteServer,
       rotateApiKey, updatePassword, updateServerSettings, dismissToast: () => patch({ toast: null }),
     };

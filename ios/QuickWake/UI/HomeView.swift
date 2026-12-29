@@ -224,6 +224,9 @@ struct HomeView: View {
     }
 
     private var powerLabel: String {
+        if vm.wakeState == .sending { return locale.text("发送中", "Sending") }
+        if vm.isWaitingOnline { return locale.text("等待上线", "Booting...") }
+        if vm.hostConfirmedOnline { return locale.text("已上线", "Online") }
         switch vm.wakeState {
         case .idle: return locale.text("一键唤醒", "Wake Up")
         case .sending: return locale.text("发送中", "Sending")

@@ -42,6 +42,8 @@ data class UiStrings(
     val unnamedDevice: String,
     val wakeBtnIdle: String,
     val wakeBtnSending: String,
+    val wakeBtnWaiting: String,
+    val wakeBtnOnline: String,
     val wakeBtnSuccess: String,
     val wakeBtnRetry: String,
     val wakeDefaultStatus: String,
@@ -133,7 +135,10 @@ data class UiStrings(
             "历史记录已清空" to "History cleared",
             "服务端已保存" to "Server saved",
             "服务端已删除" to "Server deleted",
-            "连接成功" to "Connected"
+            "连接成功" to "Connected",
+            "魔术包已发送，正在等待主机上线..." to "Packet sent, waiting for host to boot...",
+            "主机已上线" to "Host is online!",
+            "魔术包已发送（主机暂未响应探测）" to "Packet sent (host did not reply yet)"
         )
         exact[raw]?.let { return it }
         Regex("已(?:通过服务端)?发送\\s*(\\d+)\\s*个魔术包").find(raw)?.let { m ->
@@ -170,6 +175,8 @@ fun resolveStrings(language: AppLanguage): UiStrings {
             unnamedDevice = "Unnamed Device",
             wakeBtnIdle = "Wake Up",
             wakeBtnSending = "Sending",
+            wakeBtnWaiting = "Booting...",
+            wakeBtnOnline = "Online",
             wakeBtnSuccess = "Sent",
             wakeBtnRetry = "Retry",
             wakeDefaultStatus = "Tap to wake target device",
@@ -258,6 +265,8 @@ fun resolveStrings(language: AppLanguage): UiStrings {
             unnamedDevice = "未命名设备",
             wakeBtnIdle = "一键唤醒",
             wakeBtnSending = "发送中",
+            wakeBtnWaiting = "等待上线",
+            wakeBtnOnline = "已上线",
             wakeBtnSuccess = "已发送",
             wakeBtnRetry = "重试",
             wakeDefaultStatus = "点击一键唤醒",

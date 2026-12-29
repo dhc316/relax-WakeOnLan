@@ -50,12 +50,12 @@ class ApiTests(unittest.TestCase):
                 TestClient(create_app(Config(data_dir=Path(tmp)))) as client:
             health = client.get("/api/health").json()
             self.assertEqual(set(health), {"status", "app", "version", "platform", "auth_required",
-                                           "initialized", "hostname", "lan_ips", "port"})
+                                           "initialized", "setup_local_only", "hostname", "lan_ips", "port"})
             self.assertFalse(health["initialized"])
             self.assertTrue(health["auth_required"])
             self.assertEqual(health["app"], "Relax WakeOnLan")
             self.assertEqual(health["status"], "ok")
-            self.assertEqual(health["version"], "1.0.0")
+            self.assertEqual(health["version"], "1.1.0")
             self.assertEqual(health["port"], 8787)
             self.assertEqual(health["lan_ips"], ["192.168.1.8"])
             self.assert_error(client.get("/api/server/info"), 401, "UNAUTHORIZED")

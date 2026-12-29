@@ -15,15 +15,19 @@ class AppViewModel internal constructor(
     application: Application,
     private val storage: LocalStorage,
     private val wol: WolSender,
-    private val api: ServerApiClient
+    private val api: ServerApiClient,
+    private val enableAutoProbe: Boolean = false
 ) : AndroidViewModel(application) {
-    constructor(application: Application) : this(application, LocalStorage(application), WolSender(), ServerApiClient())
+    constructor(application: Application) : this(
+        application, LocalStorage(application), WolSender(), ServerApiClient(), enableAutoProbe = true
+    )
 
     private val state = MutableStateFlow(storage.load())
     val uiState: StateFlow<AppUiState> = state.asStateFlow()
     private val current get() = state.value
     private var refreshJob: Job? = null
     private var resetJob: Job? = null
+    private var probeJob: Job? = null
     private var draftServer = current.activeServer.takeIf { current.mode == WakeMode.SERVER }
     private val creating = mutableSetOf<Triple<String, String, String>>()
 
@@ -209,8 +213,9 @@ class AppViewModel internal constructor(
     private fun wake(name: String, mac: String, ip: String, port: Int, deviceId: String?,
                      route: WakeMode, profile: ServerProfile?) {
         val start = current
-        if (start.wakeState == WakeVisualState.SENDING) return
+        if (start.wakeState == WakeVisualState.SENDING && !start.isWaitingOnline) return
         resetJob?.cancel()
+        probeJob?.cancel()
         val target = ip.trim()
         validate(mac, target, port)?.let { return finishWake(false, it) }
         val normalized = MacUtils.normalize(mac) ?: return
@@ -220,7 +225,12 @@ class AppViewModel internal constructor(
         } else null
         val settings = start.directSettings
         val address = if (server == null) target.ifBlank { settings.defaultBroadcast } else target
-        state.value = start.copy(wakeState = WakeVisualState.SENDING, wakeStatusText = "正在发送唤醒信号")
+        state.value = start.copy(
+            wakeState = WakeVisualState.SENDING,
+            isWaitingOnline = false,
+            hostConfirmedOnline = false,
+            wakeStatusText = "正在发送唤醒信号"
+        )
         viewModelScope.launch {
             val outcome = if (server == null) {
                 wol.sendPackets(normalized, address, port, settings.repeatCount).map {
@@ -237,7 +247,11 @@ class AppViewModel internal constructor(
                 if (route == WakeMode.DIRECT && outcome.isSuccess && it.mac == normalized) it.copy(lastWokenAt = entry.timestampMs) else it
             }
             persist(current.copy(savedDevices = devices, history = (listOf(entry) + current.history).take(HISTORY_LIMIT)))
-            finishWake(outcome.isSuccess, message)
+            if (enableAutoProbe && outcome.isSuccess && MacUtils.isUnicastProbeIp(address)) {
+                startPostWakeProbe(route, server, address, deviceId, message)
+            } else {
+                finishWake(outcome.isSuccess, message)
+            }
             if (server != null && isCurrent(server)) {
                 connection(server, outcome.exceptionOrNull())
                 if (outcome.isSuccess) refreshServerData()
@@ -245,12 +259,83 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun finishWake(success: Boolean, message: String) {
-        state.value = current.copy(wakeState = if (success) WakeVisualState.SUCCESS else WakeVisualState.ERROR,
-            wakeStatusText = message)
+    private fun startPostWakeProbe(
+        route: WakeMode,
+        server: ServerProfile?,
+        ip: String,
+        deviceId: String?,
+        initialMessage: String
+    ) {
+        probeJob?.cancel()
+        state.value = current.copy(
+            wakeState = WakeVisualState.SUCCESS,
+            isWaitingOnline = true,
+            hostConfirmedOnline = false,
+            wakeStatusText = initialMessage
+        )
+        probeJob = viewModelScope.launch {
+            repeat(15) { attempt ->
+                delay(3000)
+                if (attempt == 0) {
+                    state.value = current.copy(wakeStatusText = "魔术包已发送，正在等待主机上线...")
+                }
+                val online = if (route == WakeMode.SERVER && server != null) {
+                    api.probeHost(server, ip).getOrDefault(false)
+                } else {
+                    HostProber.probe(ip)
+                }
+                if (online) {
+                    val updated = if (deviceId != null) {
+                        current.deviceStatuses + (deviceId to true)
+                    } else current.deviceStatuses
+                    state.value = current.copy(deviceStatuses = updated)
+                    finishWake(true, "主机已上线", confirmedOnline = true)
+                    return@launch
+                }
+            }
+            finishWake(true, "魔术包已发送（主机暂未响应探测）")
+        }
+    }
+
+    private fun finishWake(success: Boolean, message: String, confirmedOnline: Boolean = false) {
+        probeJob?.cancel()
+        state.value = current.copy(
+            wakeState = if (success) WakeVisualState.SUCCESS else WakeVisualState.ERROR,
+            isWaitingOnline = false,
+            hostConfirmedOnline = confirmedOnline,
+            wakeStatusText = message
+        )
         resetJob = viewModelScope.launch {
             delay(2800)
-            state.value = current.copy(wakeState = WakeVisualState.IDLE, wakeStatusText = "点击一键唤醒")
+            state.value = current.copy(
+                wakeState = WakeVisualState.IDLE,
+                isWaitingOnline = false,
+                hostConfirmedOnline = false,
+                wakeStatusText = "点击一键唤醒"
+            )
+        }
+    }
+
+    fun refreshDeviceStatuses() {
+        val server = current.activeServer
+        if (current.mode == WakeMode.SERVER && server != null) {
+            viewModelScope.launch {
+                val res = api.fetchDeviceStatuses(server).getOrNull() ?: return@launch
+                if (isCurrent(server)) {
+                    state.value = current.copy(deviceStatuses = current.deviceStatuses + res)
+                }
+            }
+        } else {
+            val locals = current.savedDevices
+            viewModelScope.launch {
+                val map = mutableMapOf<String, Boolean>()
+                for (dev in locals) {
+                    if (MacUtils.isUnicastProbeIp(dev.ip)) {
+                        map[dev.id] = HostProber.probe(dev.ip, timeoutMs = 600)
+                    }
+                }
+                state.value = current.copy(deviceStatuses = current.deviceStatuses + map)
+            }
         }
     }
 
@@ -335,6 +420,7 @@ class AppViewModel internal constructor(
                 toastMessage = failure?.message ?: current.toastMessage
             )
             connection(server, failure)
+            if (enableAutoProbe && failure == null) refreshDeviceStatuses()
         }
     }
 

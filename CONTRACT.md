@@ -461,3 +461,60 @@ Codex MUST run and pass these exact verification commands for its respective tas
    `powershell -ExecutionPolicy Bypass -File deploy/build-android.ps1 -Tasks testDebugUnitTest,assembleDebug`
 4. Server Smoke Check:
    Import & test FastAPI `TestClient` against all endpoints including `/api/health`, `/api/auth/setup`, `/api/auth/login`, `/api/wake`, `/api/devices`, `/api/lan/devices`, `/api/history`, `/api/server/info`, and static `/` WebUI delivery.
+
+---
+
+## 8. v1.1.0 Contract Extensions (Hardening, Multi-NIC WoL, Host Probe, Windows Tray)
+
+### 8.1 First-Run Setup Guard (`server/auth.py`, `server/config.py`, `server/app.py`)
+- New env var `WOL_ALLOW_REMOTE_SETUP` (default `false`).
+- `GET /api/health` adds `"setup_local_only": bool` (`not config.allow_remote_setup`).
+- `POST /api/auth/setup`: unless `WOL_ALLOW_REMOTE_SETUP=true`, reject non-local/non-private client IPs (determined via trusted-proxy-aware `client_ip`) with HTTP `403` `{"error": {"code": "SETUP_LOCAL_ONLY", "message": "Initial password setup is only allowed from localhost or LAN unless WOL_ALLOW_REMOTE_SETUP=true"}}`.
+  - Allowed local/LAN IPs: loopback (`127.0.0.0/8`, `::1`), RFC1918 private IPv4 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local (`169.254.0.0/16`, `fe80::/10`), and ULA IPv6 (`fc00::/7`), plus `"testclient"` in Starlette TestClient.
+
+### 8.2 Multi-NIC Accurate Subnet Broadcast (`server/config.py`, `server/wol.py`)
+- Discover real active local IPv4 interfaces with their actual subnet mask and directed broadcast address:
+  - `get_lan_interfaces() -> list[LanInterface]` where `LanInterface(name: str, ip: str, netmask: str, broadcast: str)`.
+  - Exclude loopback (`127.0.0.0/8`), link-local (`169.254.0.0/16`), CGNAT/benchmark/TUN ranges (`198.18.0.0/15`, `100.64.0.0/10` unless no other private NIC exists), and virtual/VPN adapter names when physical LAN adapters exist.
+  - On Windows: parse `ipconfig` / Win32 adapter table with real netmask; on Linux: `SIOCGIFADDR` + `SIOCGIFNETMASK` + `SIOCGIFBRDADDR` via `fcntl.ioctl`.
+- In `server/wol.py`:
+  - Derive broadcast using real interface subnet mask when target IP falls inside a known local interface subnet (no longer assuming `/24` blindly; fall back to `/24` only for unknown subnets).
+  - Bind UDP socket per active physical LAN interface `(iface.ip, 0)` when sending broadcast packets so VPN/Clash/Docker virtual default routes do not swallow WoL packets, plus default unbound send for explicit unicast/global broadcast.
+
+### 8.3 Host Online Reachability Probe (`server/probe.py`, `server/app.py`)
+- Pure stdlib TCP reachability probe (`asyncio.open_connection` across candidate ports `[445, 3389, 135, 22, 80, 443]` or custom `ports`):
+  - **Connected** OR **TCP RST (`ConnectionRefusedError` / `ECONNREFUSED`)** => `online: true` (host OS network stack responded!).
+  - Timeout / `HostUnreachable` / `NetworkUnreachable` across all ports => `online: false`.
+  - Reject broadcast/multicast/unspecified/loopback? Allow valid non-broadcast IPv4 unicast (`not ip.is_multicast`, not `.255` / `255.255.255.255`); for broadcast IP return `{"ip": ip, "online": false, "checked": false, "reason": "broadcast_address"}`.
+- Endpoints (Authenticated):
+  - `POST /api/probe`
+    - Request: `{"ip": "192.168.1.108", "ports": [445, 3389, 135, 22, 80, 443], "timeout": 1.2}` (`ports` & `timeout` optional, timeout clamped `0.2..5.0`).
+    - Response `200`: `{"ip": "192.168.1.108", "online": true, "checked": true, "latency_ms": 12, "method": "tcp_connect | tcp_rst | timeout | broadcast_address"}`
+  - `GET /api/devices/status`
+    - Concurrently probes all saved devices with valid unicast IPs (bounded concurrency, <= 2.5s total).
+    - Response `200`: `{"statuses": {"<device_id>": {"online": true, "checked": true, "latency_ms": 12, "method": "tcp_rst"}}, "checked_at": "ISO8601"}`
+
+### 8.4 Windows System Tray & Auto-Start (`desktop/tray.py`, `desktop/windows_app.py`)
+- Zero third-party dependency Win32 tray controller (`desktop/tray.py`) using stdlib `ctypes` (`Shell_NotifyIconW`, `CreatePopupMenu`, `TrackPopupMenu`) + `winreg` (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `"RelaxWakeOnLan"`).
+- Window close behavior in `desktop/windows_app.py`:
+  - Unless `--no-tray` or `--headless` is passed, closing the `pywebview` window hides it to the system tray while the embedded server keeps running in the background (`on_closing` returns `False` and calls `window.hide()`).
+  - Tray menu items: Open Window (`显示主窗口`), Open in Browser (`浏览器打开 WebUI`), Auto-Start on Login toggle (`开机自启`), Quit (`彻底退出` — destroys window and shuts down embedded server cleanly).
+  - CLI flags: `--headless`, `--no-tray`, `--start-minimized`.
+- `DesktopBridge` adds `get_autostart() -> bool` and `set_autostart(enabled: bool) -> bool`.
+
+### 8.5 Frontend Core State Extensions (`web/core/`, `android/.../core/`, `ios/.../Core/`)
+- **WebUI Core (`web/core/store.js` & `api.js`)**:
+  - `api.probeHost(ip, ports?, timeout?)`, `api.getDeviceStatuses()`.
+  - `state.deviceStatuses`: `Record<string, { online: boolean, checked: boolean, latency_ms?: number }>`
+  - `state.wakeProbeState`: `"idle" | "waiting" | "online" | "timeout"`
+  - `refreshDeviceStatuses(): Promise<void>`
+  - `cancelWakeProbe(): void`
+  - After a successful wake targeting a unicast IP (non-`.255`), automatically poll `probeHost` every 3s (up to 15 attempts = 45s); on `online: true`, set `wakeProbeState = "online"` and `wakeStatus = "success"` with message `"主机已上线"`!
+- **Android & iOS Core**:
+  - `ServerApiClient`: `probeHost(server, ip)` and `fetchDeviceStatuses(server)` + local direct TCP probe helper `HostProber.probe(ip)` for `DIRECT` mode!
+  - `AppUiState` / `AppViewModel`:
+    - `deviceStatuses: Map<String, Boolean>` (`[String: Bool]` on iOS)
+    - `isWaitingOnline: Boolean` (`Bool`)
+    - `hostConfirmedOnline: Boolean` (`Bool`)
+    - `refreshDeviceStatuses()` & automatic post-wake online polling (every 3s up to 45s for unicast IPs, cancelled on new wake / mode switch)!
+

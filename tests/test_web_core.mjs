@@ -529,3 +529,53 @@ test("corrupt or inaccessible storage does not prevent in-memory operation", asy
     assert.equal(core.getState().authenticated, false);
   }
 });
+
+test("post-wake unicast probe transitions waiting -> online and refreshDeviceStatuses updates map", async () => {
+  let probeCalls = 0;
+  const mockFetch = async (url) => {
+    const path = new URL(url, "http://localhost").pathname;
+    if (path === "/api/health") return json({ status: "ok", initialized: true, hostname: "lab", setup_local_only: true });
+    if (path === "/api/auth/me") return json({ authenticated: true, has_password: true });
+    if (path === "/api/server/info") return json({ hostname: "lab", default_port: 9, default_repeat: 3, has_password: true });
+    if (path === "/api/devices") return json({ devices: [{ id: "d1", name: "PC", mac: "AA:BB:CC:DD:EE:FF", ip: "192.168.1.10", port: 9 }] });
+    if (path === "/api/devices/status") return json({ statuses: { d1: { online: true, checked: true, method: "tcp_rst" } } });
+    if (path === "/api/lan/devices") return json({ devices: [] });
+    if (path === "/api/history") return json({ history: [] });
+    if (path === "/api/wake") return json({
+      ok: true, packets_sent: 3,
+      history_entry: { id: "h1", device_id: "d1", device_name: "PC", mac: "AA:BB:CC:DD:EE:FF", ip: "192.168.1.10", port: 9, success: true, timestamp: "2026-12-30T00:00:00Z" },
+    });
+    if (path === "/api/probe") {
+      probeCalls += 1;
+      return json({
+        ip: "192.168.1.10",
+        online: probeCalls >= 2,
+        checked: true,
+        method: probeCalls >= 2 ? "tcp_rst" : "timeout",
+      });
+    }
+    throw new Error("unexpected " + path);
+  };
+  const core = createQuickWakeCore({
+    fetch: mockFetch,
+    storage: memoryStorage({ qw_session_token: "tok" }),
+    probeIntervalMs: 15,
+    probeMaxAttempts: 5,
+  });
+
+  await core.init();
+  await core.refreshDeviceStatuses();
+  assert.equal(core.getState().deviceStatuses.d1.online, true);
+  assert.equal(core.getState().setupLocalOnly, true);
+
+  const ok = await core.wakeDevice({ id: "d1", name: "PC", mac: "AA:BB:CC:DD:EE:FF", ip: "192.168.1.10", port: 9 });
+  assert.equal(ok, true);
+  assert.equal(core.getState().wakeStatus, "success");
+  assert.equal(core.getState().wakeProbeState, "waiting");
+
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(core.getState().wakeProbeState, "online");
+  assert.equal(core.getState().wakeMessage, "主机已上线");
+  assert.ok(probeCalls >= 2);
+  core.cancelWakeProbe(true);
+});

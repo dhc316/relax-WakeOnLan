@@ -114,3 +114,9 @@ class Settings(RequestModel):
     default_broadcast: Annotated[str, AfterValidator(validate_ipv4)]
     default_port: Port
     default_repeat: Repeat
+
+
+class ProbeRequest(RequestModel):
+    ip: IP
+    ports: list[Port] | None = Field(default=None, max_length=12)
+    timeout: float = Field(default=1.2, ge=0.2, le=5.0)

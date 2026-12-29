@@ -5,7 +5,7 @@ import hmac
 import secrets
 import time
 from datetime import UTC, datetime
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from threading import Lock
 
 from fastapi import Request
@@ -16,6 +16,19 @@ from .storage import Store
 
 ITERATIONS = 600_000
 SESSION_SECONDS = 7 * 24 * 60 * 60
+
+_LOCAL_V4 = (
+    IPv4Network("127.0.0.0/8"),
+    IPv4Network("10.0.0.0/8"),
+    IPv4Network("172.16.0.0/12"),
+    IPv4Network("192.168.0.0/16"),
+    IPv4Network("169.254.0.0/16"),
+)
+_LOCAL_V6 = (
+    IPv6Network("::1/128"),
+    IPv6Network("fc00::/7"),
+    IPv6Network("fe80::/10"),
+)
 
 
 def _derive(password: str, salt: bytes, rounds: int) -> str:
@@ -79,6 +92,23 @@ def valid_session(token: str, state: dict) -> bool:
     return bool(nonce) and expiry.isdecimal() and int(expiry) > time.time()
 
 
+def is_local_or_lan_ip(raw_ip: str) -> bool:
+    """Return True strictly for localhost, Starlette TestClient, and RFC1918/ULA/link-local LAN peers."""
+    if raw_ip in {"testclient", "localhost"}:
+        return True
+    try:
+        addr = ip_address(raw_ip.strip())
+    except ValueError:
+        return False
+    if isinstance(addr, IPv4Address):
+        return any(addr in net for net in _LOCAL_V4)
+    if isinstance(addr, IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return any(addr.ipv4_mapped in net for net in _LOCAL_V4)
+        return any(addr in net for net in _LOCAL_V6)
+    return False
+
+
 def client_ip(request: Request, trusted_proxies: set[str]) -> str:
     if not request.client:
         return "unknown"
@@ -130,6 +160,7 @@ class Auth:
         self.store = store
         self.trusted_proxies = ({p.strip() for p in config.trusted_proxies.split(",") if p.strip()}
                                 if config.trust_proxy else set())
+        self.allow_remote_setup = config.allow_remote_setup
         self.limiter = LoginLimiter()
         # Environment credentials bootstrap only. Restarting must not undo rotations.
         if (config.password or config.api_key) and not store.auth_state():
@@ -142,7 +173,15 @@ class Auth:
             key, key_hash(key), secrets.token_hex(32),
         )
 
-    def setup(self, password: str) -> dict:
+    def setup(self, password: str, request: Request | None = None) -> dict:
+        if request is not None and not self.allow_remote_setup:
+            peer = client_ip(request, self.trusted_proxies)
+            if not is_local_or_lan_ip(peer):
+                raise APIError(
+                    403,
+                    "SETUP_LOCAL_ONLY",
+                    "Initial password setup is restricted to localhost or LAN unless WOL_ALLOW_REMOTE_SETUP=true",
+                )
         if self.store.auth_state() or not self._initialize(password, None):
             raise APIError(409, "SETUP_ALREADY_DONE", "Server already initialized")
         state = self.store.auth_state()

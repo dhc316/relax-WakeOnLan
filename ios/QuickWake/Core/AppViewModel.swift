@@ -24,6 +24,9 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var directSettings = DirectWolSettings()
     @Published private(set) var wakeState: WakeVisualState = .idle
     @Published private(set) var wakeStatusText = "点击一键唤醒"
+    @Published private(set) var deviceStatuses: [String: Bool] = [:]
+    @Published private(set) var isWaitingOnline = false
+    @Published private(set) var hostConfirmedOnline = false
     @Published private(set) var isRefreshingServer = false
     @Published private(set) var isScanningLan = false
     @Published private(set) var serverConnected = false
@@ -37,6 +40,7 @@ final class AppViewModel: ObservableObject {
     private var refreshTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var resetTask: Task<Void, Never>?
+    private var probeTask: Task<Void, Never>?
     private var draftServer: ServerProfile?
     private struct CreateKey: Hashable {
         let serverId, baseUrl, mac: String
@@ -251,8 +255,11 @@ final class AppViewModel: ObservableObject {
 
     private func wake(name: String, mac: String, ip: String, port: Int, deviceId: String?,
                       route: WakeMode, server: ServerProfile?) {
-        guard wakeState != .sending else { return }
+        guard wakeState != .sending || isWaitingOnline else { return }
         resetTask?.cancel()
+        probeTask?.cancel()
+        isWaitingOnline = false
+        hostConfirmedOnline = false
         let device: SavedDevice
         do { device = try target(name: name, mac: mac, ip: ip, port: port, mode: route) }
         catch { return finishWake(false, error.localizedDescription) }
@@ -285,7 +292,11 @@ final class AppViewModel: ObservableObject {
                 savedDevices[index].lastWokenAt = entry.timestampMs
             }
             persist()
-            finishWake(success, message)
+            if success, let server, Self.isUnicastIp(device.ip) {
+                startPostWakeProbe(server: server, ip: device.ip, deviceId: remoteId, initialMessage: message)
+            } else {
+                finishWake(success, message)
+            }
             if let server, isCurrent(server) {
                 connection(server, error: success ? nil : message)
                 if success { refreshServerData() }
@@ -293,12 +304,48 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    private func finishWake(_ success: Bool, _ message: String) {
+    private static func isUnicastIp(_ raw: String) -> Bool {
+        let ip = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard MacUtils.isValidIpv4(ip), ip != "255.255.255.255" else { return false }
+        let last = Int(ip.split(separator: ".").last ?? "") ?? 0
+        return last != 0 && last != 255
+    }
+
+    private func startPostWakeProbe(server: ServerProfile, ip: String, deviceId: String?, initialMessage: String) {
+        probeTask?.cancel()
+        wakeState = .success
+        isWaitingOnline = true
+        hostConfirmedOnline = false
+        wakeStatusText = initialMessage
+        probeTask = Task {
+            for attempt in 0..<15 {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                if attempt == 0 {
+                    wakeStatusText = "魔术包已发送，正在等待主机上线..."
+                }
+                let online = (try? await api.probeHost(server: server, ip: ip)) ?? false
+                guard !Task.isCancelled else { return }
+                if online {
+                    if let deviceId { deviceStatuses[deviceId] = true }
+                    finishWake(true, "主机已上线", confirmedOnline: true)
+                    return
+                }
+            }
+            finishWake(true, "魔术包已发送（主机暂未响应探测）")
+        }
+    }
+
+    private func finishWake(_ success: Bool, _ message: String, confirmedOnline: Bool = false) {
+        probeTask?.cancel()
         wakeState = success ? .success : .error
+        isWaitingOnline = false
+        hostConfirmedOnline = confirmedOnline
         wakeStatusText = message
         resetTask = Task {
-            do { try await Task.sleep(for: .milliseconds(2800)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(3000)) } catch { return }
             wakeState = .idle
+            isWaitingOnline = false
+            hostConfirmedOnline = false
             wakeStatusText = "点击一键唤醒"
         }
     }
@@ -402,6 +449,9 @@ final class AppViewModel: ObservableObject {
                 guard !Task.isCancelled, isCurrent(server) else { return }
                 onlineLanDevices = lan.devices
                 lanWarning = lan.warning
+                if let statuses = try? await api.fetchDeviceStatuses(server: server), isCurrent(server) {
+                    deviceStatuses.merge(statuses) { _, new in new }
+                }
                 connection(server, error: nil)
             } catch {
                 guard !Task.isCancelled, isCurrent(server) else { return }

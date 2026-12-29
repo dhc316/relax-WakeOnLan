@@ -136,4 +136,21 @@ struct ServerApiClient {
         guard result.ok else { throw WakeError(result.historyEntry.message) }
         return result.historyEntry.message
     }
+
+    func probeHost(server: ServerProfile, ip: String) async throws -> Bool {
+        struct Response: Decodable { let online: Bool }
+        let result: Response = try await request(server, "probe", method: "POST", body: ["ip": ip, "timeout": 1.2])
+        return result.online
+    }
+
+    func fetchDeviceStatuses(server: ServerProfile) async throws -> [String: Bool] {
+        struct StatusItem: Decodable { let online: Bool; let checked: Bool }
+        struct Response: Decodable { let statuses: [String: StatusItem] }
+        let result: Response = try await request(server, "devices/status")
+        var map: [String: Bool] = [:]
+        for (id, item) in result.statuses where item.checked {
+            map[id] = item.online
+        }
+        return map
+    }
 }
