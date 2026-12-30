@@ -202,6 +202,7 @@ private fun QuickWakeRoot(
 
             if (showScheduleDialog) {
                 AddScheduleDialog(
+                    savedDevices = state.serverDevices.ifEmpty { state.savedDevices },
                     defaultName = state.draftName,
                     defaultMac = state.draftMac,
                     defaultIp = state.draftIp,

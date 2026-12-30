@@ -5,8 +5,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from .models import (APIError, DeviceCreate, DeviceUpdate, ScheduleCreate, ScheduleUpdate,
-                     Settings, WakeRequest, now_iso)
+from .models import (APIError, BackupImport, DeviceCreate, DeviceUpdate, ScheduleCreate,
+                     ScheduleUpdate, Settings, WakeRequest, now_iso)
 
 
 _SCHEMA = """
@@ -109,11 +109,39 @@ class Store:
 
     def set_settings(self, settings: Settings):
         with self._connection(write=True) as db:
-            db.execute(
-                "UPDATE settings SET default_broadcast=?, default_port=?, default_repeat=? "
-                "WHERE id=1", (settings.default_broadcast, settings.default_port,
-                               settings.default_repeat),
-            )
+            self._set_settings(db, settings)
+
+    @staticmethod
+    def _set_settings(db, settings: Settings):
+        db.execute(
+            "UPDATE settings SET default_broadcast=?, default_port=?, default_repeat=? "
+            "WHERE id=1", (settings.default_broadcast, settings.default_port,
+                           settings.default_repeat),
+        )
+
+    def import_backup(self, backup: BackupImport):
+        # Match and write under the same lock, including duplicates within this backup.
+        with self._connection(write=True) as db:
+            device_ids = {}
+            for device in backup.devices:
+                match = db.execute(
+                    "SELECT * FROM devices WHERE mac=? ORDER BY rowid DESC LIMIT 1", (device.mac,),
+                ).fetchone()
+                saved = self._save_device(db, device.model_dump(), match)
+                device_ids[device.mac] = saved["id"]
+
+            for schedule in backup.schedules:
+                match = db.execute(
+                    "SELECT * FROM schedules WHERE name=? AND mac=? AND cron=? "
+                    "ORDER BY rowid DESC LIMIT 1", (schedule.name, schedule.mac, schedule.cron),
+                ).fetchone()
+                data = schedule.model_dump()
+                if schedule.device_id is not None and schedule.mac in device_ids:
+                    data["device_id"] = device_ids[schedule.mac]
+                self._save_schedule(db, data, match)
+
+            if backup.settings is not None:
+                self._set_settings(db, backup.settings)
 
     def devices(self) -> list[dict]:
         with self._connection() as db:
@@ -122,21 +150,26 @@ class Store:
             )]
 
     def create_device(self, device: DeviceCreate) -> dict:
-        now = now_iso()
-        data = dict(device.model_dump(), id=str(uuid4()), created_at=now,
-                    updated_at=now, last_woken_at=None)
         with self._connection(write=True) as db:
+            return self._save_device(db, device.model_dump())
+
+    def update_device(self, device_id: str, changes: DeviceUpdate) -> dict:
+        with self._connection(write=True) as db:
+            current = _device(db.execute("SELECT * FROM devices WHERE id=?", (device_id,)).fetchone())
+            return self._save_device(db, changes.model_dump(exclude_unset=True), current)
+
+    @staticmethod
+    def _save_device(db, fields: dict, current=None) -> dict:
+        now = now_iso()
+        if current is None:
+            data = dict(fields, id=str(uuid4()), created_at=now, updated_at=now, last_woken_at=None)
             db.execute(
                 "INSERT INTO devices (id,name,mac,ip,port,note,favorite,created_at,updated_at,"
                 "last_woken_at,probe_port) VALUES (:id,:name,:mac,:ip,:port,:note,:favorite,"
                 ":created_at,:updated_at,:last_woken_at,:probe_port)", data,
             )
-        return data
-
-    def update_device(self, device_id: str, changes: DeviceUpdate) -> dict:
-        with self._connection(write=True) as db:
-            data = _device(db.execute("SELECT * FROM devices WHERE id=?", (device_id,)).fetchone())
-            data.update(changes.model_dump(exclude_unset=True), updated_at=now_iso())
+        else:
+            data = {**current, **fields, "updated_at": now}
             db.execute(
                 "UPDATE devices SET name=:name, mac=:mac, ip=:ip, port=:port, note=:note, "
                 "probe_port=:probe_port, favorite=:favorite, updated_at=:updated_at WHERE id=:id", data,
@@ -157,20 +190,26 @@ class Store:
             return _schedule(db.execute("SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone())
 
     def create_schedule(self, schedule: ScheduleCreate) -> dict:
-        now = now_iso()
-        data = dict(schedule.model_dump(), id=str(uuid4()), created_at=now, updated_at=now,
-                    last_run_at=None, last_status=None, last_message=None)
         with self._connection(write=True) as db:
+            return self._save_schedule(db, schedule.model_dump())
+
+    def update_schedule(self, schedule_id: str, changes: ScheduleUpdate) -> dict:
+        with self._connection(write=True) as db:
+            current = _schedule(db.execute("SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone())
+            return self._save_schedule(db, changes.model_dump(exclude_unset=True), current)
+
+    @staticmethod
+    def _save_schedule(db, fields: dict, current=None) -> dict:
+        now = now_iso()
+        if current is None:
+            data = dict(fields, id=str(uuid4()), created_at=now, updated_at=now,
+                        last_run_at=None, last_status=None, last_message=None)
             db.execute(
                 "INSERT INTO schedules (id,name,device_id,mac,ip,port,cron,enabled,created_at,updated_at) "
                 "VALUES (:id,:name,:device_id,:mac,:ip,:port,:cron,:enabled,:created_at,:updated_at)", data,
             )
-        return data
-
-    def update_schedule(self, schedule_id: str, changes: ScheduleUpdate) -> dict:
-        with self._connection(write=True) as db:
-            data = _schedule(db.execute("SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone())
-            data.update(changes.model_dump(exclude_unset=True), updated_at=now_iso())
+        else:
+            data = {**current, **fields, "updated_at": now}
             db.execute(
                 "UPDATE schedules SET name=:name, device_id=:device_id, mac=:mac, ip=:ip, "
                 "port=:port, cron=:cron, enabled=:enabled, updated_at=:updated_at WHERE id=:id", data,
@@ -182,8 +221,17 @@ class Store:
             if not db.execute("DELETE FROM schedules WHERE id=?", (schedule_id,)).rowcount:
                 raise APIError(404, "NOT_FOUND", "Schedule not found")
 
+    def begin_manual_run(self, schedule_id: str, run_at: str):
+        # Block a concurrent tick before sending, but never reject a repeat manual run.
+        with self._connection(write=True) as db:
+            if not db.execute(
+                "UPDATE schedules SET last_run_at=?, last_status=NULL, last_message=NULL WHERE id=?",
+                (run_at, schedule_id),
+            ).rowcount:
+                raise APIError(404, "NOT_FOUND", "Schedule not found")
+
     def claim_schedule_run(self, schedule: dict, run_at: str) -> bool:
-        # Reserve the local ISO minute atomically across ticks, manual requests and workers.
+        # Reserve the local ISO minute atomically across ticks and workers.
         # Only advance the clock, even when a DST change repeats an entire local hour.
         with self._connection(write=True) as db:
             return db.execute(

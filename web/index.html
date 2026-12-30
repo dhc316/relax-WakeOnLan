@@ -4,7 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#E4ECFC" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Relax WoL" />
   <title>轻醒 · Relax WakeOnLan</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/assets/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/assets/brand.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -48,7 +53,10 @@
 
       <div id="drawer-list-toolbar" class="drawer-list-toolbar">
         <span id="drawer-section-label" class="section-caption">已保存设备</span>
-        <button id="btn-drawer-secondary" class="text-action" type="button" hidden>扫描</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button id="btn-wake-all" class="text-action" type="button" data-i18n="wakeAllBtn" hidden>全部唤醒</button>
+          <button id="btn-drawer-secondary" class="text-action" type="button" hidden>扫描</button>
+        </div>
       </div>
 
       <div id="drawer-list" class="drawer-list" role="region" aria-live="polite"></div>
@@ -338,7 +346,10 @@
 
         <!-- Section 2.5: Scheduled Wake (Cron) -->
         <section class="settings-group">
-          <h3 class="settings-group-title" data-i18n="scheduleGroupTitle">定时唤醒计划（Cron）</h3>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <h3 class="settings-group-title" data-i18n="scheduleGroupTitle">定时唤醒计划（Cron）</h3>
+            <span id="schedule-server-clock" class="tiny-badge mono" hidden></span>
+          </div>
           <p class="settings-group-sub" data-i18n="scheduleGroupSub">服务端按 5 段 Cron 表达式在局域网自动发送魔术包</p>
 
           <div class="settings-card">
@@ -347,6 +358,26 @@
               <svg viewBox="0 0 24 24" class="glyph glyph-sm glyph-accent"><path d="M12 5V19M5 12H19"/></svg>
               <span data-i18n="addScheduleBtn">新建定时计划</span>
             </button>
+          </div>
+        </section>
+
+        <!-- Section 2.8: Backup & Restore -->
+        <section class="settings-group">
+          <h3 class="settings-group-title" data-i18n="backupGroupTitle">配置备份与恢复</h3>
+          <p class="settings-group-sub" data-i18n="backupGroupSub">一键导出或恢复已保存设备、定时计划与默认参数（不包含密码和 API Key）</p>
+
+          <div class="settings-card">
+            <div class="card-add-split" style="border-top:none;margin-top:0;">
+              <button id="btn-export-backup" class="card-add-row" type="button">
+                <svg viewBox="0 0 24 24" class="glyph glyph-sm glyph-accent"><path d="M12 4V15M7 10L12 15L17 10M5 19H19"/></svg>
+                <span data-i18n="exportBackupBtn">导出 JSON 备份</span>
+              </button>
+              <button id="btn-import-backup" class="card-add-row is-subtle" type="button">
+                <svg viewBox="0 0 24 24" class="glyph glyph-sm glyph-accent"><path d="M12 15V4M7 9L12 4L17 9M5 19H19"/></svg>
+                <span data-i18n="importBackupBtn">导入 JSON 恢复</span>
+              </button>
+              <input id="input-import-backup" type="file" accept="application/json,.json" hidden />
+            </div>
           </div>
         </section>
 

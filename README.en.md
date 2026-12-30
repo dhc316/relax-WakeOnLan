@@ -19,7 +19,7 @@
 </div>
 
 > [!IMPORTANT]
-> - **iOS Disclaimer**: The developer does **not** own an iOS or macOS device, so the SwiftUI client under `ios/` is **untested and unverified on real Apple hardware / Xcode**. The full source code is provided as-is — testing reports and PRs from iOS users are warmly welcomed!
+> - **iOS Disclaimer**: The developer does **not** own an iOS or macOS device, so the SwiftUI client under `ios/` is **untested and unverified on real Apple hardware / Xcode**. The full source code is provided as-is — testing reports and PRs from iOS users are warmly welcomed! **Tip for iOS users: open the WebUI in Safari → Share → "Add to Home Screen" (full PWA standalone mode is built in)** for an instant zero-build app experience.
 > - **Issues & Stars**: Found a bug, router/NIC quirk, or have a feature request? Please feel free to open an [Issue](https://github.com/dhc316/relax-WakeOnLan/issues)! If Relax WakeOnLan helps you, **thank you so much for leaving a Star ⭐!**
 
 ---
@@ -112,6 +112,8 @@ flowchart LR
 - **Windows System Tray & Auto-Start**: Closing the Windows desktop window minimizes it to the system tray so the LAN relay & WebUI stay alive 24/7, with one-click Start-with-Windows toggle in the tray menu.
 - **Multi-NIC Accurate Subnet Broadcast (VPN / Clash / Docker / non-`/24` Safe)**: Reads real interface netmasks and binds UDP broadcasts per active physical LAN adapter so virtual/VPN routes never swallow magic packets.
 - **Hardened Authentication & First-Run Setup Guard**: Fresh uninitialized servers restrict `/api/auth/setup` to localhost/LAN by default to prevent public hijacking (configurable via `WOL_PASSWORD` or `WOL_ALLOW_REMOTE_SETUP=true`), alongside rotatable `qw_` API Keys (revoking old key sessions), login rate limiting, and `WOL_TRUSTED_PROXIES`.
+- **Installable PWA (Zero-Build iOS & Mobile Experience)**: Ships with `manifest.webmanifest` and a network-first Service Worker so iOS Safari and mobile browsers can install it directly to the Home Screen.
+- **Batch / Group Wake & JSON Backup/Restore**: Wake all saved devices with one tap, and export/import devices, cron schedules, and defaults as portable JSON (passwords & API keys excluded).
 - **Device Management & History**: Save, rename, search, quick-switch devices, and re-wake directly from wake history.
 
 ---
@@ -123,10 +125,11 @@ flowchart LR
 Use `host` networking on your NAS, soft router, or Linux server so L2 broadcasts and ARP scanning work natively:
 
 ```bash
-# Option 1: Pull prebuilt multi-arch GHCR image (x86_64 & ARM64 routers/NAS/Raspberry Pi)
+# Option 1: Pull prebuilt multi-arch GHCR image (x86_64 & ARM64 routers/NAS/Raspberry Pi, with tzdata for local cron)
 docker run -d --name relax-wakeonlan \
   --network host --restart unless-stopped \
   -v relax_wol_data:/data \
+  -e TZ=Asia/Shanghai \
   -e WOL_PASSWORD="your-strong-password" \
   ghcr.io/dhc316/relax-wakeonlan:latest
 
@@ -209,15 +212,33 @@ Source files live in `ios/QuickWake/` (including `QuickWake.entitlements` multic
 
 </details>
 
+<details>
+<summary><b>Integrations: Siri Shortcuts & Home Assistant</b></summary>
+
+- **Apple Shortcuts ("Hey Siri, wake my PC")**: Add action **Get Contents of URL** → `https://your-server/api/wake` → Method `POST` → Header `X-API-Key: qw_your_key` → JSON body `{"mac": "AA:BB:CC:DD:EE:FF", "ip": "192.168.1.100"}`.
+- **Home Assistant `configuration.yaml`**:
+  ```yaml
+  rest_command:
+    wake_desktop:
+      url: "http://192.168.1.10:8787/api/wake"
+      method: POST
+      headers:
+        X-API-Key: "qw_your_key"
+        Content-Type: "application/json"
+      payload: '{"mac":"AA:BB:CC:DD:EE:FF","ip":"192.168.1.100"}'
+  ```
+
+</details>
+
 ---
 
 ## Running Tests
 
 ```bash
-# Python server + Windows desktop tests (64 tests)
+# Python server + Windows desktop tests (77 tests)
 python -m unittest discover -s tests -p "test_*.py" -v
 
-# WebUI core logic + QR tests (30 tests)
+# WebUI core logic + QR tests (35 tests)
 node --test tests/test_web_core.mjs
 ```
 

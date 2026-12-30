@@ -150,6 +150,12 @@ test("API trims base URL, separates credentials, and preserves error status and 
     { status: 200, code: "INVALID_RESPONSE" });
 });
 
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
 function memoryStorage(initial = {}) {
   const items = new Map(Object.entries(initial));
   return {
@@ -208,6 +214,72 @@ async function signedIn() {
   assert.equal(f.core.getState().authenticated, true);
   return f;
 }
+
+test("exportBackup returns the authenticated target's backup", async () => {
+  const { core, overrides, calls } = await signedIn();
+  const backup = { version: "1.3.0", devices: [device], schedules: [], settings: defaults };
+  overrides.set("GET /api/backup", () => json(backup));
+  assert.deepEqual(await core.exportBackup(), backup);
+  assert.equal(calls.at(-1).headers.Authorization, "Bearer signed");
+});
+
+test("importBackup accepts objects and JSON and reloads devices, schedules and settings", async () => {
+  const { core, overrides, calls } = await signedIn();
+  const devices = [{ ...device, id: "d1" }];
+  const schedules = [{ id: "s1" }];
+  const settings = { ...defaults, default_port: 9 };
+  const backup = { devices, schedules, settings };
+  const result = { ok: true, devices_imported: 1, schedules_imported: 1, settings_updated: true };
+  overrides.set("POST /api/backup/import", () => json(result));
+  overrides.set("GET /api/devices", () => json({ devices }));
+  overrides.set("GET /api/schedules", () => json({ schedules }));
+  overrides.set("GET /api/server/info", () => json(settings));
+  for (const input of [backup, JSON.stringify(backup)]) {
+    assert.deepEqual(await core.importBackup(input), result);
+    assert.deepEqual(calls.findLast(c => c.route === "POST /api/backup/import").data, backup);
+    const state = core.getState();
+    assert.deepEqual(state.savedDevices, devices);
+    assert.deepEqual(state.schedules, schedules);
+    assert.equal(state.serverInfo.default_port, 9);
+    assert.equal(state.toast.kind, "success");
+  }
+});
+
+test("wakeBatch reports partial success and refreshes history", async () => {
+  const { core, overrides, calls } = await signedIn();
+  const result = { ok: false, total: 2, succeeded: 1, failed: 1, results: [] };
+  overrides.set("POST /api/wake/batch", () => json(result));
+  overrides.set("GET /api/history?limit=50", () => json({ history: [{ id: "new" }] }));
+  assert.deepEqual(await core.wakeBatch(["a", "b"]), result);
+  assert.deepEqual(calls.find(c => c.route === "POST /api/wake/batch").data,
+    { device_ids: ["a", "b"], delay_ms: 0 });
+  assert.equal(core.getState().toast.text, "已批量唤醒 1/2 台设备");
+  assert.equal(core.getState().history[0].id, "new");
+});
+
+test("wakeAllSaved sends every saved ID in order with the requested delay", async () => {
+  const { core, overrides, calls } = await signedIn();
+  overrides.set("GET /api/devices", () => json({ devices: [{ id: "b" }, { id: "a" }] }));
+  await core.refreshAll();
+  const result = { ok: true, total: 2, succeeded: 2, failed: 0, results: [] };
+  overrides.set("POST /api/wake/batch", () => json(result));
+  assert.deepEqual(await core.wakeAllSaved(250), result);
+  assert.deepEqual(calls.find(c => c.route === "POST /api/wake/batch").data,
+    { device_ids: ["b", "a"], delay_ms: 250 });
+});
+
+test("invalid backup JSON stays local and API errors return null", async () => {
+  const { core, overrides, calls } = await signedIn();
+  assert.equal(await core.importBackup("{"), null);
+  assert.equal(calls.some(c => c.route === "POST /api/backup/import"), false);
+  for (const route of ["GET /api/backup", "POST /api/backup/import", "POST /api/wake/batch"]) {
+    overrides.set(route, () => json({ error: { message: "invalid" } }, 400));
+  }
+  assert.equal(await core.exportBackup(), null);
+  assert.equal(await core.importBackup({}), null);
+  assert.equal(await core.wakeBatch([]), null);
+  assert.equal(core.getState().toast.kind, "error");
+});
 
 test("first setup → save → wake → relay → restore → logout", async () => {
   const { core, storage, calls, create } = fixture({ initialized: false });
@@ -561,7 +633,7 @@ test("local login errors and expired tokens show login; password and API key bot
 
 test("late replies cannot cross a mode switch or resurrect a logged-out session", async () => {
   const { core, storage, overrides } = await signedIn();
-  const scan = Promise.withResolvers();
+  const scan = deferred();
   overrides.set("POST /api/lan/scan", () => scan.promise);
   const scanning = core.scanLan();
   await core.saveRemoteServer(profile);
@@ -570,7 +642,7 @@ test("late replies cannot cross a mode switch or resurrect a logged-out session"
   await scanning;
   assert.deepEqual(core.getState().lanDevices, []);
   assert.equal(core.getState().lanWarning, null);
-  const wake = Promise.withResolvers();
+  const wake = deferred();
   overrides.set("POST /api/wake", () => wake.promise);
   const waking = core.wakeDevice(device);
   core.logout();
@@ -578,7 +650,7 @@ test("late replies cannot cross a mode switch or resurrect a logged-out session"
   assert.equal(await waking, false);
   assert.deepEqual(core.getState().history, []);
   assert.equal(core.getState().wakeStatus, "idle");
-  const login = Promise.withResolvers();
+  const login = deferred();
   overrides.set("POST /api/auth/login", () => login.promise);
   const loggingIn = core.login({ password: "pass" });
   core.logout();
@@ -592,7 +664,7 @@ test("late remote device lists retain concurrent wakes, including during initial
   await core.saveRemoteServer(profile);
   const first = { ...device, id: "r1" };
   for (const initial of [true, false]) {
-    const pending = Promise.withResolvers();
+    const pending = deferred();
     overrides.set("GET /api/devices", () => pending.promise);
     const refresh = initial ? core.setMode("remote") : core.refreshAll();
     assert.equal(await core.wakeDevice(initial ? device : first), true);

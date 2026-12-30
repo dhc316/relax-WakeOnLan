@@ -127,6 +127,18 @@ async def _confirm_neighbors(rows: list[dict]):
         pass  # Completed confirmations survive cancellation of the remaining probes.
 
 
+async def _resolve_hostnames(rows: list[dict]):
+    async def resolve(row: dict):
+        hostname, _, _ = await asyncio.to_thread(socket.gethostbyaddr, row["ip"])
+        row["hostname"] = hostname
+
+    lookups = (resolve(row) for row in rows[:32])
+    try:
+        await asyncio.wait_for(asyncio.gather(*lookups, return_exceptions=True), timeout=0.6)
+    except TimeoutError:
+        pass  # Keep resolved names; cancelled lookups cannot modify the returned rows.
+
+
 async def scan_lan(platform: str, lan_ips: list[str], devices: list[dict],
                    refresh: bool = False) -> dict:
     warnings = []
@@ -158,6 +170,6 @@ async def scan_lan(platform: str, lan_ips: list[str], devices: list[dict],
         }
     rows = list(unique.values())
     if refresh and rows:
-        await _confirm_neighbors(rows)
+        await asyncio.gather(_confirm_neighbors(rows), _resolve_hostnames(rows))
     return {"devices": rows, "scanned_at": scanned_at,
             "warning": " ".join(warnings) or None}

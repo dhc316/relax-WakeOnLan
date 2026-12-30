@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var broadcast = "255.255.255.255"
     @State private var portText = "9"
     @State private var repeatText = "3"
+    @State private var pairingText = ""
+    @State private var showPairingPrompt = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,18 +72,70 @@ struct SettingsView: View {
                                 Divider().background(Ink.line)
                             }
 
-                            Button(action: onAddServer) {
-                                Label(locale.text("添加服务端", "Add Server"), systemImage: "plus")
-                                    .font(.system(size: 14.5, weight: .semibold))
-                                    .foregroundColor(Ink.blue)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 14)
+                            HStack(spacing: 0) {
+                                Button(action: onAddServer) {
+                                    Label(locale.text("添加服务端", "Add Server"), systemImage: "plus")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(Ink.blue)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 14)
+                                }
+                                .buttonStyle(.plain)
+
+                                Divider().frame(height: 20).background(Ink.line)
+
+                                Button(action: { showPairingPrompt = true }) {
+                                    Label(locale.text("导入配对链接", "Paste Pairing"), systemImage: "qrcode")
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundColor(Ink.dark)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 14)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                         .padding(.horizontal, 16)
                         .background(Ink.card)
                         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    }
+
+                    if vm.activeServer != nil && !vm.schedules.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(locale.text("定时唤醒计划（Cron）", "Scheduled Wake (Cron)"))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(Ink.dark)
+                            VStack(spacing: 0) {
+                                ForEach(vm.schedules) { sch in
+                                    HStack(spacing: 10) {
+                                        Toggle("", isOn: Binding(
+                                            get: { sch.enabled },
+                                            set: { _ in vm.toggleSchedule(sch.id) }
+                                        ))
+                                        .labelsHidden()
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("\(sch.name) · \(sch.cron)")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundColor(Ink.dark)
+                                            Text(sch.mac)
+                                                .font(.system(size: 11.5, design: .monospaced))
+                                                .foregroundColor(Ink.muted)
+                                        }
+                                        Spacer()
+                                        Button(locale.text("执行", "Run")) { vm.runSchedule(sch.id) }
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundColor(Ink.blue)
+                                        Button(action: { vm.deleteSchedule(sch.id) }) {
+                                            Image(systemName: "trash").foregroundColor(Ink.muted)
+                                        }.buttonStyle(.plain)
+                                    }
+                                    .padding(.vertical, 11)
+                                    Divider().background(Ink.line)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .background(Ink.card)
+                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
@@ -121,6 +175,14 @@ struct SettingsView: View {
             broadcast = vm.directSettings.defaultBroadcast
             portText = String(vm.directSettings.defaultPort)
             repeatText = String(vm.directSettings.repeatCount)
+        }
+        .alert(locale.text("导入配对链接", "Import Pairing Link"), isPresented: $showPairingPrompt) {
+            TextField("relaxwol://pair?url=...&key=...", text: $pairingText)
+            Button(locale.text("取消", "Cancel"), role: .cancel) { pairingText = "" }
+            Button(locale.text("导入", "Import")) {
+                _ = vm.importPairingPayload(pairingText)
+                pairingText = ""
+            }
         }
     }
 }

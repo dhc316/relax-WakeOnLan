@@ -215,7 +215,13 @@
           ? { ...d, last_woken_at: entry.timestamp } : d);
     }
 
-    async function refreshAll() {
+    let pendingRefresh;
+    function refreshAll() {
+      if (state.loading) return pendingRefresh;
+      return pendingRefresh = loadAll();
+    }
+
+    async function loadAll() {
       if (!admin || state.loading) return;
       const current = target;
       const before = state;
@@ -294,6 +300,45 @@
         patch({ lanDevices: devices, lanWarning: warning ?? null });
       });
       if (current === target) patch({ scanningLan: false });
+    }
+
+    function exportBackup() {
+      return perform(target, (api) => api.exportBackup(), (backup) => backup, null);
+    }
+
+    async function refreshAfterChange(request) {
+      const current = target;
+      const result = await perform(current, request, (data) => data, null);
+      if (!result || current !== target) return null;
+      // A refresh started before the mutation may still contain the old snapshot.
+      if (state.loading) await pendingRefresh;
+      if (current !== target) return null;
+      await refreshAll();
+      return current === target ? result : null;
+    }
+
+    async function importBackup(payload) {
+      const result = await refreshAfterChange((api) => {
+        const parsed = typeof payload === "string" ? JSON.parse(payload) : payload;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("备份格式无效");
+        }
+        return api.importBackup(parsed);
+      });
+      if (result) toast("备份已导入");
+      return result;
+    }
+
+    async function wakeBatch(deviceIds, delayMs = 0) {
+      const result = await refreshAfterChange((api) => api.wakeBatch(deviceIds, delayMs));
+      if (result) {
+        toast(`已批量唤醒 ${result.succeeded}/${result.total} 台设备`, result.failed ? "error" : "success");
+      }
+      return result;
+    }
+
+    function wakeAllSaved(delayMs = 0) {
+      return wakeBatch(state.savedDevices.map((device) => device.id), delayMs);
     }
 
     async function clearHistory() {
@@ -578,6 +623,7 @@
       },
       setDraft, selectDevice, selectLanDevice, newBlankDevice, saveCurrentDevice, renameDevice, deleteDevice,
       wakeCurrent, wakeDevice, refreshAll, refreshDeviceStatuses, cancelWakeProbe, scanLan, clearHistory,
+      exportBackup, importBackup, wakeBatch, wakeAllSaved,
       createSchedule: (payload) => saveSchedule(null, payload),
       updateSchedule: saveSchedule,
       toggleSchedule: (id, enabled) => saveSchedule(id, { enabled }),

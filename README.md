@@ -19,7 +19,7 @@
 </div>
 
 > [!IMPORTANT]
-> - **关于 iOS 版本**：开发者目前没有 iOS / macOS 设备，因此 `ios/` 目录下的 SwiftUI 客户端**尚未经过实机或 Xcode 编译验证**（源码完整开放，欢迎有 Apple 设备的朋友测试或提 PR 完善）。
+> - **关于 iOS 版本**：开发者目前没有 iOS / macOS 设备，因此 `ios/` 目录下的 SwiftUI 客户端**尚未经过实机或 Xcode 编译验证**（源码完整开放，欢迎有 Apple 设备的朋友测试或提 PR 完善）。**推荐 iOS 用户直接使用 Safari 打开 WebUI → 分享 →「添加到主屏幕」（已原生支持 PWA 独立全屏模式）**，零编译门槛即可当作原生 App 使用！
 > - **欢迎反馈与支持**：使用中遇到任何问题、路由器/网卡兼容情况或有新点子，都非常欢迎直接提 [Issue](https://github.com/dhc316/relax-WakeOnLan/issues)！如果这个项目帮到了你，**非常感谢顺手点一颗免费的 Star ⭐ 支持一下！**
 
 ---
@@ -112,6 +112,8 @@ flowchart LR
 - **Windows 系统托盘后台常驻 + 开机自启**：Windows 桌面端关闭窗口默认最小化到右下角系统托盘继续提供 WebUI 与 FRP 中继服务，右键托盘菜单一键开关开机自启或彻底退出。
 - **多网卡精准广播（兼容 VPN / Clash / Docker / 非 `/24`）**：自动读取物理网卡真实子网掩码并逐网卡绑定发送魔术包，避免代理虚拟网卡吞掉广播包。
 - **简单安全的公网鉴权与防抢注**：首次无密码冷启动默认仅允许本机/局域网完成初始化（防公网抢注，可通过 `WOL_ALLOW_REMOTE_SETUP=true` 或 `WOL_PASSWORD` 控制）、HMAC-SHA256 会话令牌、`qw_` 永久 API Key（重置即撤销旧密钥会话）、登录防爆破限流与可信代理边界（`WOL_TRUSTED_PROXIES`）。
+- **PWA 离线外壳（iOS / 手机浏览器秒变 App）**：内置 `manifest.webmanifest` 与 Service Worker，iPhone/iPad Safari 添加到主屏幕即可全屏使用。
+- **一键批量唤醒 & JSON 配置备份恢复**：支持在侧栏一键唤醒全部已保存设备，设置页一键导出/导入设备列表与定时计划（自动剔除密码与密钥，迁移 NAS/重装无忧）。
 - **设备保存、重命名与历史记录**：完整管理常用电脑与唤醒历史，支持一键重试。
 
 ---
@@ -123,10 +125,11 @@ flowchart LR
 在 NAS、软路由或 Linux 主机使用 `host` 网络启动（确保局域网广播与 ARP 发现正常生效）：
 
 ```bash
-# 方式一：直接拉取 GHCR 多架构镜像（支持 x86_64 与 ARM64 软路由/树莓派/NAS）
+# 方式一：直接拉取 GHCR 多架构镜像（支持 x86_64 与 ARM64 软路由/树莓派/NAS，内置 tzdata 支持本地 Cron 时区）
 docker run -d --name relax-wakeonlan \
   --network host --restart unless-stopped \
   -v relax_wol_data:/data \
+  -e TZ=Asia/Shanghai \
   -e WOL_PASSWORD="your-strong-password" \
   ghcr.io/dhc316/relax-wakeonlan:latest
 
@@ -210,15 +213,33 @@ powershell -ExecutionPolicy Bypass -File deploy/build-android.ps1 -Tasks testDeb
 
 </details>
 
+<details>
+<summary><b>联动示例：iOS 快捷指令（Siri 语音开机） / Home Assistant</b></summary>
+
+- **iOS 快捷指令（"嘿 Siri，打开电脑"）**：新建快捷指令 → 添加「获取 URL 内容」→ URL 填 `https://你的服务端地址/api/wake` → 方法选 `POST` → 请求头添加 `X-API-Key: qw_你的密钥` → JSON 请求体填 `{"mac": "AA:BB:CC:DD:EE:FF", "ip": "192.168.1.100"}`。
+- **Home Assistant `configuration.yaml`**：
+  ```yaml
+  rest_command:
+    wake_desktop:
+      url: "http://192.168.1.10:8787/api/wake"
+      method: POST
+      headers:
+        X-API-Key: "qw_你的密钥"
+        Content-Type: "application/json"
+      payload: '{"mac":"AA:BB:CC:DD:EE:FF","ip":"192.168.1.100"}'
+  ```
+
+</details>
+
 ---
 
 ## 测试验证
 
 ```bash
-# Python 服务端 + Windows 桌面端单测（64 tests）
+# Python 服务端 + Windows 桌面端单测（77 tests）
 python -m unittest discover -s tests -p "test_*.py" -v
 
-# WebUI 核心逻辑 + 二维码测试（30 tests）
+# WebUI 核心逻辑 + 二维码测试（35 tests）
 node --test tests/test_web_core.mjs
 ```
 

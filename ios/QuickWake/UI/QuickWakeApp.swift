@@ -11,6 +11,11 @@ struct QuickWakeApp: App {
                 .environmentObject(vm)
                 .environmentObject(locale)
                 .preferredColorScheme(.light)
+                .onOpenURL { url in
+                    if url.scheme?.lowercased() == "relaxwol" {
+                        vm.importPairingPayload(url.absoluteString)
+                    }
+                }
         }
     }
 }

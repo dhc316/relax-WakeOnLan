@@ -4,6 +4,7 @@ import android.app.Application
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,6 +24,25 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class V120CoreTest {
+    @Test
+    fun widgetAndTileUseSavedLanguageOrSystemLocale() {
+        val en = QuickWakeText("en", Locale.CHINA)
+        val zh = QuickWakeText("zh", Locale.US)
+        assertEquals("Waking...", en.waking)
+        assertEquals("正在唤醒...", zh.waking)
+        assertEquals("Save a device first", en.subtitle(null))
+        assertEquals("请先保存设备", zh.subtitle(null))
+        assertEquals("Wake failed", en.failure(IOException()))
+        assertEquals("唤醒失败", zh.failure(IOException()))
+        assertEquals("Sent 1 packet(s)", en.success("已发送 1 个魔术包"))
+        val remoteMessage = "已通过服务端发送 12 个魔术包"
+        assertEquals("NAS: Sent 12 packet(s)", en.success(remoteMessage, "NAS"))
+        assertEquals("NAS：$remoteMessage", zh.success(remoteMessage, "NAS"))
+        assertEquals("点击唤醒", QuickWakeText("auto", Locale.TAIWAN).tapToWake)
+        assertEquals("Tap to wake", QuickWakeText("auto", Locale.FRANCE).tapToWake)
+        assertEquals("Not configured", QuickWakeText(null, Locale.US).notConfigured)
+    }
+
     private var raw: String? = null
     private val storage = LocalStorage({ raw }, { raw = it })
     private val mac = "AA:BB:CC:DD:EE:FF"

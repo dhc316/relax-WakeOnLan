@@ -13,6 +13,7 @@ services:
     volumes:
       - ./data:/data
     environment:
+      TZ: "${TZ:-Asia/Shanghai}"
       WOL_PORT: "${WOL_PORT:-8787}"
       WOL_PASSWORD: "${WOL_PASSWORD:-}"
       WOL_API_KEY: "${WOL_API_KEY:-}"

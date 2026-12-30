@@ -102,10 +102,12 @@
     const listEl = $("drawer-list");
     const sectionLabel = $("drawer-section-label");
     const secondaryBtn = $("btn-drawer-secondary");
+    const wakeAllBtn = $("btn-wake-all");
     const q = searchQuery.trim().toLowerCase();
 
     if (currentTab === "saved") {
       sectionLabel.textContent = t("savedSection", state.savedDevices.length);
+      if (wakeAllBtn) wakeAllBtn.hidden = state.savedDevices.length < 2;
       secondaryBtn.hidden = state.savedDevices.length === 0;
       secondaryBtn.textContent = state.checkingStatuses ? t("checkingStatus") : t("checkStatus");
       secondaryBtn.disabled = !!state.checkingStatuses;
@@ -152,6 +154,7 @@
     }
 
     if (currentTab === "lan") {
+      if (wakeAllBtn) wakeAllBtn.hidden = true;
       sectionLabel.textContent = t("lanSection", state.lanDevices.length);
       secondaryBtn.hidden = false;
       secondaryBtn.textContent = state.scanningLan ? t("scanning") : t("scanRefresh");
@@ -207,6 +210,7 @@
       return;
     }
 
+    if (wakeAllBtn) wakeAllBtn.hidden = true;
     sectionLabel.textContent = t("historySection", state.history.length);
     secondaryBtn.hidden = state.history.length === 0;
     secondaryBtn.textContent = t("clearBtn");
@@ -305,14 +309,19 @@
       box.innerHTML = "";
       return;
     }
-    const fallbackUrl =
-      window.location.origin && /^https?:/i.test(window.location.origin)
+    const originValid = window.location.origin && /^https?:/i.test(window.location.origin);
+    const localHost = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(window.location.hostname || "");
+    const lanUrls = info.lan_urls || [];
+    const originIsLan = originValid && lanUrls.some((u) => u.replace(/\/+$/, "") === window.location.origin.replace(/\/+$/, ""));
+    // If opened via FRP / public domain, prefer window.location.origin for the pairing QR!
+    const preferredUrl =
+      originValid && !localHost && !originIsLan
         ? window.location.origin
-        : info.lan_urls?.[0] || `http://127.0.0.1:${info.port || 8787}`;
+        : lanUrls[0] || (originValid ? window.location.origin : `http://127.0.0.1:${info.port || 8787}`);
     if (!urlInput.value && document.activeElement !== urlInput) {
-      urlInput.value = info.lan_urls?.[0] || fallbackUrl;
+      urlInput.value = preferredUrl;
     }
-    const activeUrl = (urlInput.value || fallbackUrl).trim();
+    const activeUrl = (urlInput.value || preferredUrl).trim();
     try {
       const uri = window.QuickWakeValidators.buildPairingUri({
         url: activeUrl,
@@ -474,6 +483,17 @@
       setInputIfChanged($("setting-broadcast"), state.serverInfo.default_broadcast || "255.255.255.255");
       setInputIfChanged($("setting-port"), state.serverInfo.default_port || 9);
       setInputIfChanged($("setting-repeat"), state.serverInfo.default_repeat || 3);
+
+      const clockEl = $("schedule-server-clock");
+      if (clockEl) {
+        if (state.serverInfo.server_time) {
+          clockEl.hidden = false;
+          const tz = state.serverInfo.timezone ? ` (${state.serverInfo.timezone})` : "";
+          clockEl.textContent = `${t("serverClockPrefix")}${formatTime(state.serverInfo.server_time)}${tz}`;
+        } else {
+          clockEl.hidden = true;
+        }
+      }
     }
 
     renderQuickStrip(state);
@@ -540,6 +560,13 @@
       } else if (currentTab === "history") {
         core.clearHistory();
       }
+    });
+
+    $("btn-wake-all")?.addEventListener("click", async () => {
+      const count = core.getState().savedDevices.length;
+      if (count < 1) return;
+      if (count >= 2 && !window.confirm(t("wakeAllConfirm", count))) return;
+      await core.wakeAllSaved?.(250);
     });
 
     $("drawer-list").addEventListener("click", (e) => {
@@ -680,6 +707,41 @@
       const raw = window.prompt(t("promptImportPairing"), "");
       if (raw && raw.trim()) {
         await core.importPairingPayload(raw.trim());
+      }
+    });
+
+    $("btn-export-backup")?.addEventListener("click", async () => {
+      const data = await core.exportBackup?.();
+      if (!data) return;
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      a.href = url;
+      a.download = `relax-wakeonlan-backup-${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showLocalToast(t("backupExported"), "success");
+    });
+
+    $("btn-import-backup")?.addEventListener("click", () => {
+      const input = $("input-import-backup");
+      if (input) {
+        input.value = "";
+        input.click();
+      }
+    });
+
+    $("input-import-backup")?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        await core.importBackup?.(text);
+      } catch (err) {
+        showLocalToast(err?.message || "Import failed", "error");
       }
     });
 
@@ -881,5 +943,8 @@
     core.subscribe(render);
     render(core.getState());
     core.init();
+    if ("serviceWorker" in navigator && /^https?:$/i.test(window.location.protocol)) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
   });
 })();

@@ -55,7 +55,7 @@ class ApiTests(unittest.TestCase):
             self.assertTrue(health["auth_required"])
             self.assertEqual(health["app"], "Relax WakeOnLan")
             self.assertEqual(health["status"], "ok")
-            self.assertEqual(health["version"], "1.2.0")
+            self.assertEqual(health["version"], "1.3.0")
             self.assertEqual(health["port"], 8787)
             self.assertEqual(health["lan_ips"], ["192.168.1.8"])
             self.assert_error(client.get("/api/server/info"), 401, "UNAUTHORIZED")
@@ -199,9 +199,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(refresh.await_count, 2)
 
     def test_settings_and_restart(self):
+        def stable_info(response):
+            info = response.json()
+            for key in ("server_time", "timezone"):
+                value = info.pop(key, None)
+                self.assertIsInstance(value, str, key)
+                self.assertTrue(value.strip(), key)
+            return info
+
         response = self.client.get("/api/server/info")
         self.assertEqual(response.headers["cache-control"], "no-store")
-        info = response.json()
+        info = stable_info(response)
         self.assertEqual(info, {
             "hostname": info["hostname"], "platform": "linux", "host": "0.0.0.0", "port": 8787,
             "lan_urls": ["http://192.168.1.8:8787"], "api_key": "test-key", "has_password": False,
@@ -212,7 +220,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json(), {"ok": True, **new})
         with TestClient(create_app(self.config)) as restarted:
             restarted.headers["X-API-Key"] = "test-key"
-            self.assertEqual(restarted.get("/api/server/info").json(), {**info, **new})
+            self.assertEqual(stable_info(restarted.get("/api/server/info")), {**info, **new})
             with patch("server.wol.socket"):
                 result = restarted.post("/api/wake", json={"mac": MAC}).json()
                 self.assertEqual(result["targets_sent"], ["10.0.1.255:7", "255.255.255.255:7"])

@@ -51,6 +51,11 @@
       wake: ({ mac, ip, port, device_id, device_name, repeat }) => request("/wake", "POST", {
         mac, ip, port, device_id, device_name, repeat,
       }),
+      exportBackup: () => request("/backup"),
+      importBackup: (payload) => request("/backup/import", "POST", payload),
+      wakeBatch: (deviceIds, delayMs = 0) => request("/wake/batch", "POST", {
+        device_ids: deviceIds, delay_ms: delayMs,
+      }),
       getDevices: () => request("/devices"),
       getDeviceStatuses: () => request("/devices/status"),
       probeHost: (ip, ports, timeout) => request("/probe", "POST", {

@@ -607,4 +607,48 @@ Codex MUST run and pass these exact verification commands for its respective tas
 - `deploy/Dockerfile`: multi-arch safe `python:3.12-slim` with OCI source label and `HEALTHCHECK`.
 - `ios/QuickWake/QuickWake.entitlements`: `com.apple.developer.networking.multicast = true`, referenced in `ios/QuickWake/project.yml`.
 
+---
+
+## 10. v1.3.0 Contract Extensions (CI Cross-Platform Fixes, Timezone, Manual Run, Reverse DNS, Backup/Restore, Batch Wake, Bilingual Widget/Tile, PWA)
+
+### 10.1 Cross-Platform CI & Scheduler Reliability (`desktop/tray.py`, `server/scheduler.py`, `deploy/Dockerfile`, `deploy/docker-compose.yml`, `.github/workflows/ci.yml`)
+- `desktop/tray.py`: guard Win32 `ctypes.WINFUNCTYPE` / `_NOTIFYICONDATAW` / `_WNDCLASSW` under `if sys.platform == "win32":` so importing `desktop.tray` and `desktop.windows_app` works cleanly on Linux/macOS (returning safe no-ops for tray & autostart on non-Windows).
+- `server/scheduler.py`: `run_schedule_now(schedule_id)` MUST execute immediately even if the schedule already ran in the current minute (`manual=True` bypasses the automatic minute-bucket dedup check while still recording history & updating `last_run_at`/`last_status`/`last_message`). `tick_once()` continues deduplicating strictly per minute bucket!
+- `deploy/Dockerfile`: install `tzdata` and set default `ENV TZ=Asia/Shanghai`; document `TZ` env override in `deploy/docker-compose.yml`.
+- `.github/workflows/ci.yml`: upgrade `setup-node` to `22` (and make `tests/test_web_core.mjs` avoid Node-22-only `Promise.withResolvers()` via a portable helper so it passes on both Node 20 and Node 22+).
+
+### 10.2 Server Clock Info, Reverse Hostname Discovery, Backup/Restore & Batch Wake (`server/`)
+- `GET /api/server/info`: adds `"server_time": ISO8601` (local timezone aware) and `"timezone": str` (e.g. `"CST"` / `"UTC"`).
+- `server/scanner.py`: when `refresh=True`, after reading neighbors, run a bounded concurrent `socket.gethostbyaddr` reverse lookup (up to 32 neighbors, capped at `<= 0.6s` total) to populate `hostname` where available (silently ignoring lookup failures/timeouts).
+- **Backup Export / Import (Authenticated)**:
+  - `GET /api/backup` -> `200`:
+    ```json
+    {
+      "version": "1.3.0",
+      "exported_at": "ISO8601",
+      "devices": [Device, ...],
+      "schedules": [Schedule, ...],
+      "settings": {"default_broadcast": "...", "default_port": 9, "default_repeat": 3}
+    }
+    ```
+    (NEVER exports `password_hash`, `api_key`, or `hmac_secret`!)
+  - `POST /api/backup/import`:
+    - Request: `{"devices": [...], "schedules": [...], "settings": {...}}` (all optional; validated strictly).
+    - Upserts devices by normalized MAC (updates existing or inserts new), upserts schedules by `(name, mac, cron)`, updates settings if provided.
+    - Response `200`: `{"ok": true, "devices_imported": int, "schedules_imported": int, "settings_updated": bool}`
+- **Batch / Group Wake (Authenticated)**:
+  - `POST /api/wake/batch`:
+    - Request: `{"device_ids": ["id1", "id2"], "delay_ms": 0}` (`device_ids`: 1..32 strings; `delay_ms`: `0..10000`, default `0`).
+    - Wakes each existing saved device (optionally sleeping `delay_ms` between devices), records wake history for each, and returns:
+      `{"ok": true, "total": int, "succeeded": int, "failed": int, "results": [{"device_id": "...", "name": "...", "mac": "...", "ok": true, "packets_sent": int, "message": "..."}]}`
+- Bump `server/__init__.py` `__version__ = "1.3.0"`.
+
+### 10.3 WebUI Core Extensions (`web/core/api.js`, `web/core/store.js`, `tests/test_web_core.mjs`)
+- `api.js`: add `exportBackup()`, `importBackup(payload)`, `wakeBatch(deviceIds, delayMs = 0)`.
+- `store.js`: add `exportBackup()`, `importBackup(payload)` (refreshes devices/schedules/settings on success), and `wakeAllSaved(delayMs = 0)` / `wakeBatch(deviceIds, delayMs = 0)`.
+
+### 10.4 Android Bilingual Widget & Tile (`android/.../core/QuickWakeWidgetProvider.kt`, `QuickWakeTileService.kt`)
+- Read saved UI language preference from `SharedPreferences("relax_wol_ui_prefs", MODE_PRIVATE)` key `"app_language"` (`"auto" | "zh" | "en"`, falling back to `Locale.getDefault()`) and localize all Widget & Quick Settings Tile labels/statuses cleanly in English or Simplified Chinese.
+
+
 

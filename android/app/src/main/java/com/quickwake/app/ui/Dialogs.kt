@@ -1,7 +1,9 @@
 package com.quickwake.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
@@ -17,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.quickwake.app.core.SavedDevice
 import com.quickwake.app.core.ServerProfile
 
 @Composable
@@ -192,6 +195,7 @@ fun PairingImportDialog(
 
 @Composable
 fun AddScheduleDialog(
+    savedDevices: List<SavedDevice> = emptyList(),
     defaultName: String,
     defaultMac: String,
     defaultIp: String,
@@ -205,7 +209,12 @@ fun AddScheduleDialog(
     var mac by remember { mutableStateOf(defaultMac) }
     var ip by remember { mutableStateOf(defaultIp) }
     var portText by remember { mutableStateOf(defaultPort.toString()) }
+    var selectedDevId by remember { mutableStateOf(defaultDeviceId) }
     var cron by remember { mutableStateOf("30 8 * * 1-5") }
+    val presets = remember(s.isEnglish) {
+        if (s.isEnglish) listOf("Weekdays 08:30" to "30 8 * * 1-5", "Daily 09:00" to "0 9 * * *", "Fri 20:00" to "0 20 * * 5")
+        else listOf("工作日 08:30" to "30 8 * * 1-5", "每天 09:00" to "0 9 * * *", "周五 20:00" to "0 20 * * 5")
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -218,6 +227,34 @@ fun AddScheduleDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(s.dialogScheduleTitle, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink.Title)
+                if (savedDevices.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        savedDevices.take(8).forEach { dev ->
+                            val picked = selectedDevId == dev.id
+                            Surface(
+                                onClick = {
+                                    selectedDevId = dev.id
+                                    if (name.isBlank() || savedDevices.any { it.name == name }) name = dev.name
+                                    mac = dev.mac
+                                    ip = dev.ip
+                                    portText = dev.port.toString()
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (picked) Ink.Blue else Ink.Pale
+                            ) {
+                                Text(
+                                    text = dev.name.ifBlank { dev.mac },
+                                    fontSize = 12.sp,
+                                    color = if (picked) Color.White else Ink.Dark,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 DialogInput(s.dialogNameLabel, name, "Weekday 08:30") { name = it }
                 DialogInput(s.labelMac, mac, "AA:BB:CC:DD:EE:FF", mono = true) { mac = it }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -230,6 +267,27 @@ fun AddScheduleDialog(
                 }
                 DialogInput(s.dialogCronLabel, cron, "30 8 * * 1-5", mono = true) { cron = it }
                 Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { (label, expr) ->
+                        val active = cron.trim() == expr
+                        Surface(
+                            onClick = { cron = expr },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) Ink.Blue.copy(alpha = 0.16f) else Ink.Pale
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                color = if (active) Ink.Blue else Ink.Muted,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
@@ -237,7 +295,7 @@ fun AddScheduleDialog(
                     TextButton(onClick = onDismiss) { Text(s.dialogCancel, color = Ink.Muted) }
                     Spacer(Modifier.width(8.dp))
                     PrimaryPillButton(s.dialogSave, enabled = name.isNotBlank() && mac.isNotBlank() && cron.isNotBlank()) {
-                        onSave(name.trim(), mac.trim(), ip.trim(), portText.toIntOrNull() ?: 9, cron.trim(), defaultDeviceId)
+                        onSave(name.trim(), mac.trim(), ip.trim(), portText.toIntOrNull() ?: 9, cron.trim(), selectedDevId)
                         onDismiss()
                     }
                 }

@@ -161,20 +161,22 @@ class WakeScheduler:
 
     def run_schedule_now(self, schedule_id: str) -> dict:
         schedule = self.store.get_schedule(schedule_id)
-        sent = self._wake(schedule, datetime.now().astimezone())
+        sent = self._wake(schedule, datetime.now().astimezone(), manual=True)
         current = self.store.get_schedule(schedule_id)
-        if current["last_status"] == "error":
-            raise APIError(500, "INTERNAL_ERROR", current["last_message"])
+        if not sent:
+            raise APIError(500, "INTERNAL_ERROR", "Failed to send Wake-on-LAN packet")
         return {"ok": True, "schedule": schedule_response(current), "packets_sent": sent}
 
-    def _wake(self, schedule: dict, now: datetime) -> int:
+    def _wake(self, schedule: dict, now: datetime, *, manual: bool = False) -> int:
         run_at = now.isoformat()
-        if (schedule["last_run_at"] or "")[:16] >= run_at[:16]:
+        if not manual and (schedule["last_run_at"] or "")[:16] >= run_at[:16]:
             return 0
         request = WakeRequest(mac=schedule["mac"], ip=schedule["ip"], port=schedule["port"],
                               device_id=schedule["device_id"], device_name=schedule["name"],
                               repeat=self.store.settings()["default_repeat"])
-        if not self.store.claim_schedule_run(schedule, run_at):
+        if manual:
+            self.store.begin_manual_run(schedule["id"], run_at)
+        elif not self.store.claim_schedule_run(schedule, run_at):
             return 0
         try:
             result = wol.send_wol(request.mac, request.ip, request.port, request.repeat,

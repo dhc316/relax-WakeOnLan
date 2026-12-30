@@ -92,6 +92,11 @@ class WakeRequest(RequestModel):
     device_name: str | None = None
 
 
+class BatchWakeRequest(RequestModel):
+    device_ids: list[str] = Field(min_length=1, max_length=32)
+    delay_ms: int = Field(default=0, ge=0, le=10000)
+
+
 class DeviceCreate(RequestModel):
     name: Name
     mac: Mac
@@ -150,6 +155,28 @@ class Settings(RequestModel):
     default_broadcast: Annotated[str, AfterValidator(validate_ipv4)]
     default_port: Port
     default_repeat: Repeat
+
+
+class BackupImport(RequestModel):
+    version: str | None = None
+    exported_at: str | None = None
+    devices: list[DeviceCreate] = Field(default_factory=list, max_length=500)
+    schedules: list[ScheduleCreate] = Field(default_factory=list, max_length=200)
+    settings: Settings | None = None
+
+    @field_validator("devices", "schedules", mode="before")
+    @classmethod
+    def discard_export_metadata(cls, rows, info: ValidationInfo):
+        # A raw export can be restored, but cannot overwrite local IDs or run history.
+        if not isinstance(rows, list):
+            return rows
+        metadata = {"id", "created_at", "updated_at"}
+        if info.field_name == "devices":
+            metadata.add("last_woken_at")
+        else:
+            metadata.update(("last_run_at", "last_status", "last_message", "next_run_at"))
+        return [{k: v for k, v in row.items() if k not in metadata}
+                if isinstance(row, dict) else row for row in rows]
 
 
 class ProbeRequest(RequestModel):

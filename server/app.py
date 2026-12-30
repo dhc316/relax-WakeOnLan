@@ -1,7 +1,9 @@
 """QuickWake HTTP API and static WebUI host."""
 
+import asyncio
 import socket
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
@@ -15,9 +17,9 @@ from starlette.exceptions import HTTPException
 from . import __version__, probe, scanner, wol
 from .auth import Auth, key_hint
 from .config import Config, get_lan_interfaces, get_lan_ips
-from .models import (APIError, ChangePassword, DeviceCreate, DeviceUpdate, Login,
-                     ProbeRequest, ScheduleCreate, ScheduleUpdate, Settings, Setup,
-                     WakeRequest, error_envelope)
+from .models import (APIError, BackupImport, BatchWakeRequest, ChangePassword,
+                     DeviceCreate, DeviceUpdate, Login, ProbeRequest, ScheduleCreate,
+                     ScheduleUpdate, Settings, Setup, WakeRequest, error_envelope, now_iso)
 from .scheduler import WakeScheduler, schedule_response
 from .storage import Store
 
@@ -150,22 +152,71 @@ def create_app(config: Config | None = None) -> FastAPI:
             body.repeat = defaults["default_repeat"]
         if "ip" not in body.model_fields_set and defaults["default_broadcast"] != wol.BROADCAST:
             body.ip = defaults["default_broadcast"]
+        return send_and_record(body)
+
+    def wake_network():
+        return get_lan_ips(), get_lan_interfaces()
+
+    def send_and_record(body: WakeRequest, network=None):
         try:
-            lan_ips = get_lan_ips()
-            interfaces = get_lan_interfaces()
+            lan_ips, interfaces = network or wake_network()
             if lan_ips and interfaces and not ({i.ip for i in interfaces} & set(lan_ips)):
                 result = wol.send_wol(body.mac, body.ip, body.port, body.repeat,
                                       lan_ips=lan_ips if not body.ip else None)
             else:
                 result = wol.send_wol(body.mac, body.ip, body.port, body.repeat,
                                       interfaces=interfaces)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             message = "Failed to send Wake-on-LAN packet"
             store.record_wake(body, False, message)
             raise APIError(500, "INTERNAL_ERROR", message) from exc
         message = f"已通过服务端发送 {result['packets_sent']} 个魔术包"
         entry = store.record_wake(body, True, message)
         return {"ok": True, "mac": body.mac, **result, "history_entry": entry}
+
+    @protected.post("/wake/batch")
+    async def wake_batch(body: BatchWakeRequest):
+        devices = {d["id"]: d for d in await run_in_threadpool(store.devices)}
+        defaults = await run_in_threadpool(store.settings)
+        results = []
+        network = None
+        for device_id in dict.fromkeys(body.device_ids):
+            device = devices.get(device_id)
+            if device is None:
+                results.append({"device_id": device_id, "name": "", "mac": "", "ok": False,
+                                "packets_sent": 0, "message": "Device not found"})
+                continue
+            if network is None:
+                # Discover interfaces once rather than launching ipconfig per device.
+                network = await run_in_threadpool(wake_network)
+            elif body.delay_ms:
+                await asyncio.sleep(body.delay_ms / 1000.0)
+            request = WakeRequest(device_id=device_id, device_name=device["name"],
+                                  mac=device["mac"], ip=device["ip"], port=device["port"],
+                                  repeat=defaults["default_repeat"])
+            item = {"device_id": device_id, "name": device["name"], "mac": device["mac"]}
+            try:
+                sent = await run_in_threadpool(send_and_record, request, network)
+            except APIError as exc:
+                results.append({**item, "ok": False, "packets_sent": 0, "message": str(exc)})
+            else:
+                results.append({**item, "ok": True, "packets_sent": sent["packets_sent"],
+                                "message": sent["history_entry"]["message"]})
+        succeeded = sum(row["ok"] for row in results)
+        return {"ok": succeeded > 0, "total": len(results), "succeeded": succeeded,
+                "failed": len(results) - succeeded, "results": results}
+
+    @protected.get("/backup")
+    def export_backup():
+        return {"version": __version__, "exported_at": now_iso(), "devices": store.devices(),
+                "schedules": [schedule_response(row) for row in store.schedules()],
+                "settings": store.settings()}
+
+    @protected.post("/backup/import")
+    def import_backup(body: BackupImport):
+        store.import_backup(body)
+        return {"ok": True, "devices_imported": len(body.devices),
+                "schedules_imported": len(body.schedules), "settings_updated": body.settings is not None}
 
     @protected.get("/devices")
     def devices():
@@ -242,7 +293,9 @@ def create_app(config: Config | None = None) -> FastAPI:
     @protected.get("/server/info")
     def info():
         state = store.auth_state()
+        now = datetime.now().astimezone()
         return {
+            "server_time": now.isoformat(), "timezone": now.tzname() or "UTC",
             "hostname": socket.gethostname(), "platform": config.platform,
             "host": config.host, "port": config.port,
             "lan_urls": [f"http://{ip}:{config.port}" for ip in get_lan_ips()],

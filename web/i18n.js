@@ -82,6 +82,14 @@
       cronPresetDaily: "每天 09:00",
       cronPresetFriday: "周五 20:00",
       modalScheduleSave: "保存计划",
+      wakeAllBtn: "全部唤醒",
+      wakeAllConfirm: (n) => `确定一次性唤醒全部 ${n} 台已保存设备吗？`,
+      serverClockPrefix: "服务端时钟：",
+      backupGroupTitle: "配置备份与恢复",
+      backupGroupSub: "一键导出或恢复已保存设备、定时计划与默认参数（不包含密码和 API Key）",
+      exportBackupBtn: "导出 JSON 备份",
+      importBackupBtn: "导入 JSON 恢复",
+      backupExported: "配置备份已导出",
       btnSaveDevice: "保存设备",
       btnUpdateDevice: "更新保存",
       btnLanDiscover: "局域网发现",
@@ -234,6 +242,14 @@
       cronPresetDaily: "Daily 09:00",
       cronPresetFriday: "Fri 20:00",
       modalScheduleSave: "Save Schedule",
+      wakeAllBtn: "Wake All",
+      wakeAllConfirm: (n) => `Send Wake-on-LAN packets to all ${n} saved devices?`,
+      serverClockPrefix: "Server Clock: ",
+      backupGroupTitle: "Backup & Restore",
+      backupGroupSub: "Export or restore saved devices, cron schedules, and defaults (secrets excluded)",
+      exportBackupBtn: "Export JSON",
+      importBackupBtn: "Import JSON",
+      backupExported: "Backup JSON exported",
       btnSaveDevice: "Save Device",
       btnUpdateDevice: "Update",
       btnLanDiscover: "LAN Scan",
@@ -366,8 +382,12 @@
       "计划已停用": "Schedule paused",
       "请输入有效的探测端口 (1-65535)": "Please enter a valid probe port (1-65535)",
       "请输入有效的 5 段 Cron 表达式": "Please enter a valid 5-field cron expression",
+      "备份导入成功": "Backup imported successfully",
+      "没有可唤醒的已保存设备": "No saved devices to wake",
     };
     if (exact[raw]) return exact[raw];
+    const mBatch = raw.match(/已批量唤醒\s*(\d+)\s*\/\s*(\d+)/);
+    if (mBatch) return `Batch wake sent: ${mBatch[1]}/${mBatch[2]} devices`;
     if (currentLang === "zh") {
       const zhMap = {
         "Current password is incorrect": "当前密码不正确",

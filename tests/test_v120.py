@@ -66,6 +66,7 @@ class ProbeAndScanTests(unittest.IsolatedAsyncioTestCase):
             return {"online": ip != "10.0.0.3"}
 
         with patch.object(scanner, "_refresh"), patch.object(scanner, "read_neighbors", return_value=rows), \
+                patch.object(scanner.socket, "gethostbyaddr", side_effect=OSError), \
                 patch.object(probe, "probe_host", side_effect=check) as tcp:
             found = (await scanner.scan_lan("linux", ["10.0.0.101"], [], True))["devices"]
         self.assertEqual(tcp.await_count, 64)
@@ -89,6 +90,7 @@ class ProbeAndScanTests(unittest.IsolatedAsyncioTestCase):
             return {"online": True}
 
         with patch.object(scanner, "_refresh"), patch.object(scanner, "read_neighbors", return_value=rows), \
+                patch.object(scanner.socket, "gethostbyaddr", side_effect=OSError), \
                 patch.object(probe, "probe_host", side_effect=slow):
             result = await asyncio.wait_for(scanner.scan_lan("windows", ["10.0.0.3"], [], True), 2)
         self.assertTrue(cancelled.is_set())

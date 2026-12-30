@@ -29,7 +29,7 @@ class QuickWakeTileService : TileService() {
         val name = target?.device?.name ?: "Relax WoL"
         tile.label = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && message != null) message else name
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = message ?: target?.subtitle() ?: "请先保存设备"
+            tile.subtitle = message ?: quickWakeText(this).subtitle(target)
         }
         tile.state = when {
             active -> Tile.STATE_ACTIVE
@@ -43,11 +43,12 @@ class QuickWakeTileService : TileService() {
         super.onClick()
         if (wakeJob?.isActive == true) return
         wakeJob = scope.launch {
-            update(active = true, message = "正在唤醒...")
+            val text = quickWakeText(this@QuickWakeTileService)
+            update(active = true, message = text.waking)
             val result = withContext(Dispatchers.IO) {
                 WakeExecutor(LocalStorage(this@QuickWakeTileService)).wakeQuickTarget()
             }
-            update(active = true, message = result.fold({ it.second }, { it.message ?: "唤醒失败" }))
+            update(active = true, message = result.fold({ text.success(it.second) }, text::failure))
             delay(2000)
             update()
         }
