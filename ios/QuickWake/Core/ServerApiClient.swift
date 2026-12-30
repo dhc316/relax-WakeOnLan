@@ -70,11 +70,12 @@ struct ServerApiClient {
         let port: Int
         let favorite: Bool
         let lastWokenAt: String?
+        let probePort: Int?
 
         func model() throws -> SavedDevice {
             SavedDevice(id: id, name: name, mac: mac, ip: ip, port: port, note: note,
                         favorite: favorite, lastWokenAt: try lastWokenAt.map(ServerApiClient.milliseconds),
-                        source: "server")
+                        source: "server", probePort: probePort)
         }
     }
 
@@ -90,7 +91,8 @@ struct ServerApiClient {
         let result: Response = try await request(server, create ? "devices" : "devices/\(device.id)",
             method: create ? "POST" : "PUT",
             body: ["name": device.name, "mac": device.mac, "ip": device.ip, "port": device.port,
-                   "note": device.note, "favorite": device.favorite])
+                   "note": device.note, "favorite": device.favorite,
+                   "probe_port": (device.probePort as Any?) ?? NSNull()])
         return try result.device.model()
     }
 
@@ -137,10 +139,56 @@ struct ServerApiClient {
         return result.historyEntry.message
     }
 
-    func probeHost(server: ServerProfile, ip: String) async throws -> Bool {
+    func probeHost(server: ServerProfile, ip: String, probePort: Int? = nil) async throws -> Bool {
         struct Response: Decodable { let online: Bool }
-        let result: Response = try await request(server, "probe", method: "POST", body: ["ip": ip, "timeout": 1.2])
+        var body: [String: Any] = ["ip": ip, "timeout": 1.2]
+        if let probePort { body["ports"] = [probePort, 445, 3389, 135, 22, 80, 443] }
+        let result: Response = try await request(server, "probe", method: "POST", body: body)
         return result.online
+    }
+
+    func fetchSchedules(server: ServerProfile) async throws -> [WakeSchedule] {
+        struct Response: Decodable { let schedules: [WakeSchedule] }
+        let result: Response = try await request(server, "schedules")
+        return result.schedules
+    }
+
+    private func writeSchedule(server: ServerProfile, schedule: WakeSchedule, create: Bool) async throws -> WakeSchedule {
+        struct Response: Decodable { let schedule: WakeSchedule }
+        let result: Response = try await request(server, create ? "schedules" : "schedules/\(schedule.id)",
+            method: create ? "POST" : "PUT",
+            body: ["name": schedule.name, "device_id": (schedule.deviceId as Any?) ?? NSNull(),
+                   "mac": schedule.mac, "ip": schedule.ip, "port": schedule.port,
+                   "cron": schedule.cron, "enabled": schedule.enabled])
+        return result.schedule
+    }
+
+    func createSchedule(server: ServerProfile, schedule: WakeSchedule) async throws -> WakeSchedule {
+        try await writeSchedule(server: server, schedule: schedule, create: true)
+    }
+
+    func updateSchedule(server: ServerProfile, schedule: WakeSchedule) async throws -> WakeSchedule {
+        try await writeSchedule(server: server, schedule: schedule, create: false)
+    }
+
+    func updateSchedule(server: ServerProfile, scheduleId: String, enabled: Bool) async throws -> WakeSchedule {
+        struct Response: Decodable { let schedule: WakeSchedule }
+        let result: Response = try await request(server, "schedules/\(scheduleId)", method: "PUT",
+                                                 body: ["enabled": enabled])
+        return result.schedule
+    }
+
+    func deleteSchedule(server: ServerProfile, scheduleId: String) async throws {
+        struct Response: Decodable { let deleted: Bool }
+        let result: Response = try await request(server, "schedules/\(scheduleId)", method: "DELETE")
+        guard result.deleted else { throw WakeError("定时任务删除失败") }
+    }
+
+    func runSchedule(server: ServerProfile, scheduleId: String) async throws -> WakeSchedule {
+        struct Response: Decodable { let ok: Bool; let schedule: WakeSchedule }
+        let result: Response = try await request(server, "schedules/\(scheduleId)/run", method: "POST")
+        guard result.ok else { throw WakeError(result.schedule.lastMessage ?? "定时唤醒失败") }
+        return result.schedule
     }
 
     func fetchDeviceStatuses(server: ServerProfile) async throws -> [String: Bool] {

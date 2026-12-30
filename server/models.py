@@ -6,7 +6,7 @@ from ipaddress import IPv4Address
 from typing import Annotated
 
 from pydantic import (AfterValidator, BaseModel, ConfigDict, Field, StringConstraints,
-                      field_validator, model_validator)
+                      ValidationInfo, field_validator, model_validator)
 
 
 def now_iso() -> str:
@@ -44,12 +44,19 @@ def optional_ip(value: str) -> str:
     return validate_ipv4(value) if value.strip() else ""
 
 
+def _cron(value: str) -> str:
+    # The scheduler also uses WakeRequest and the store at runtime.
+    from .scheduler import validate_cron
+    return validate_cron(value)
+
+
 Mac = Annotated[str, AfterValidator(normalize_mac)]
 IP = Annotated[str, AfterValidator(optional_ip)]
 Port = Annotated[int, Field(ge=1, le=65535)]
 Repeat = Annotated[int, Field(ge=1, le=10)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Password = Annotated[str, Field(min_length=4)]
+Cron = Annotated[str, AfterValidator(_cron)]
 
 
 class RequestModel(BaseModel):
@@ -90,6 +97,7 @@ class DeviceCreate(RequestModel):
     mac: Mac
     ip: IP = ""
     port: Port = 9
+    probe_port: Port | None = None
     note: str = ""
     favorite: bool = False
 
@@ -99,14 +107,42 @@ class DeviceUpdate(RequestModel):
     mac: Mac | None = None
     ip: IP | None = None
     port: Port | None = None
+    probe_port: Port | None = None
     note: str | None = None
     favorite: bool | None = None
 
     @field_validator("*")
     @classmethod
-    def reject_explicit_nulls(cls, value):
-        if value is None:
+    def reject_explicit_nulls(cls, value, info: ValidationInfo):
+        if value is None and info.field_name != "probe_port":
             raise ValueError("Device fields may not be null")
+        return value
+
+
+class ScheduleCreate(RequestModel):
+    name: Name
+    device_id: str | None = None
+    mac: Mac
+    ip: IP = ""
+    port: Port = 9
+    cron: Cron
+    enabled: bool = True
+
+
+class ScheduleUpdate(RequestModel):
+    name: Name | None = None
+    device_id: str | None = None
+    mac: Mac | None = None
+    ip: IP | None = None
+    port: Port | None = None
+    cron: Cron | None = None
+    enabled: bool | None = None
+
+    @field_validator("*")
+    @classmethod
+    def reject_explicit_nulls(cls, value, info: ValidationInfo):
+        if value is None and info.field_name != "device_id":
+            raise ValueError("Only device_id may be null")
         return value
 
 

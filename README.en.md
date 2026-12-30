@@ -14,6 +14,7 @@
 [![Android](https://img.shields.io/badge/Android-Jetpack%20Compose-5B8C83?style=flat-square)](#android-client)
 [![iOS](https://img.shields.io/badge/iOS-SwiftUI%20(Untested)-9D9BCC?style=flat-square)](#ios-client)
 [![i18n](https://img.shields.io/badge/Language-English%20%2F%20中文-526BC0?style=flat-square)](#key-features)
+[![License](https://img.shields.io/badge/License-MIT-5B8C83?style=flat-square)](LICENSE)
 
 </div>
 
@@ -104,30 +105,38 @@ flowchart LR
 ## Key Features
 
 - **Full Bilingual Support (English / 中文)**: Automatic system locale detection plus instant in-app switching on WebUI, Windows Desktop, Android, and iOS.
-- **Live Post-Wake Online Confirmation (Zero-Root TCP Probe)**: After waking a unicast host IP, the app automatically polls for host reachability (TCP connect or TCP RST) and confirms when the machine is actually online, plus live online indicators in your saved devices list.
+- **One-Scan Mobile QR Pairing**: WebUI Settings generates a zero-dependency `relaxwol://pair?...` QR code locally (editable for your FRP/public domain); scan with your phone camera or paste the link to pair in 1 second.
+- **Android Home Screen Widget & Quick Settings Tile**: Pin your favorite PC from the drawer to wake it directly from your home screen or Quick Settings shade without opening the app.
+- **Server-Side Scheduled Wake (Cron)**: Pure-stdlib 5-field cron scheduler (e.g. `30 8 * * 1-5` for weekday mornings) with WebUI & mobile toggles, manual test trigger, and minute-bucket deduplication.
+- **Live Post-Wake Online Confirmation & Custom Probe Port**: Zero-root TCP reachability probe (supporting per-device custom `probe_port` like `3389` / `22` / `445`), automatic post-wake polling, and clear **Confirmed** vs **ARP Cache** badges in LAN discovery.
 - **Windows System Tray & Auto-Start**: Closing the Windows desktop window minimizes it to the system tray so the LAN relay & WebUI stay alive 24/7, with one-click Start-with-Windows toggle in the tray menu.
 - **Multi-NIC Accurate Subnet Broadcast (VPN / Clash / Docker / non-`/24` Safe)**: Reads real interface netmasks and binds UDP broadcasts per active physical LAN adapter so virtual/VPN routes never swallow magic packets.
 - **Hardened Authentication & First-Run Setup Guard**: Fresh uninitialized servers restrict `/api/auth/setup` to localhost/LAN by default to prevent public hijacking (configurable via `WOL_PASSWORD` or `WOL_ALLOW_REMOTE_SETUP=true`), alongside rotatable `qw_` API Keys (revoking old key sessions), login rate limiting, and `WOL_TRUSTED_PROXIES`.
-- **LAN Online Device Discovery**: Cross-platform ARP table parsing (`arp -a` on Windows, `/proc/net/arp` & `ip neigh` on Linux/Docker) with optional lightweight active scan.
 - **Device Management & History**: Save, rename, search, quick-switch devices, and re-wake directly from wake history.
 
 ---
 
 ## Quick Start
 
-### Docker Deployment (Recommended for NAS / Soft Routers)
+### Docker Deployment (Recommended for NAS / Soft Routers — `amd64` & `arm64`)
 
 Use `host` networking on your NAS, soft router, or Linux server so L2 broadcasts and ARP scanning work natively:
 
 ```bash
+# Option 1: Pull prebuilt multi-arch GHCR image (x86_64 & ARM64 routers/NAS/Raspberry Pi)
+docker run -d --name relax-wakeonlan \
+  --network host --restart unless-stopped \
+  -v relax_wol_data:/data \
+  -e WOL_PASSWORD="your-strong-password" \
+  ghcr.io/dhc316/relax-wakeonlan:latest
+
+# Option 2: Build locally from source
 git clone https://github.com/dhc316/relax-WakeOnLan.git
 cd relax-WakeOnLan/deploy
-
-# Optional: preset password via env var (or configure on first visit in WebUI)
 WOL_PASSWORD="your-strong-password" docker compose up -d --build
 ```
 
-Open `http://<YOUR-NAS-OR-ROUTER-IP>:8787`, then copy the **API Key** from Settings into your mobile app.
+Open `http://<YOUR-NAS-OR-ROUTER-IP>:8787`, then scan the QR code or copy the **Pairing Link / API Key** from Settings into your mobile app.
 
 ### Linux Server
 
@@ -164,32 +173,58 @@ remotePort = 18787
 ### Android Client
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File deploy/build-android.ps1 -Tasks testDebugUnitTest,assembleDebug
+# Run unit tests & build R8-minified Release APK (set KEYSTORE_PATH/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD for release signing)
+powershell -ExecutionPolicy Bypass -File deploy/build-android.ps1 -Tasks testDebugUnitTest,assembleRelease,--no-daemon
 ```
 
-Compiled APK output: `android/app/build/outputs/apk/debug/app-debug.apk`.
+Compiled APK output: `android/app/build/outputs/apk/release/app-release.apk`.
 
 ### iOS Client
 
 > ⚠️ Note: The developer has no iOS/macOS hardware, so this target has not been built or tested on a physical device yet.
 
-Source files live in `ios/QuickWake/` (SwiftUI + `Network.framework`). On macOS, run `xcodegen generate` inside `ios/QuickWake/` to generate the Xcode project.
+Source files live in `ios/QuickWake/` (including `QuickWake.entitlements` multicast capability and `relaxwol://` URL scheme). On macOS, run `xcodegen generate` inside `ios/QuickWake/` to generate the Xcode project.
+
+---
+
+## WoL Troubleshooting Checklist
+
+<details>
+<summary><b>Expand: Magic packet was sent, but the target PC did not power on?</b></summary>
+
+1. **BIOS / UEFI Settings (Most Common)**
+   - Enable **Wake on LAN / Wake on PCI-E / Resume by PCI-E Device**.
+   - **Disable ErP / Deep Sleep**: ErP cuts standby power to the NIC after shutdown, preventing WoL from working.
+2. **Windows Fast Startup & NIC Power Management**
+   - Go to **Control Panel → Power Options → Choose what the power buttons do** and **uncheck "Turn on fast startup"**.
+   - In **Device Manager → Network Adapters → Ethernet NIC → Properties**:
+     - **Advanced**: enable *Wake on Magic Packet* and *Shutdown Wake-On-Lan*.
+     - **Power Management**: check *Allow this device to wake the computer* and *Only allow a magic packet to wake the computer*.
+3. **Wired Ethernet Required**
+   - Most motherboards only support WoL over **wired Ethernet (RJ45)**, not Wi-Fi. Verify the Ethernet link LED stays lit/blinking after shutdown.
+4. **Docker Host Network Mode**
+   - Always run the Docker container with `network_mode: host`; Docker bridge networking blocks Layer-2 LAN broadcasts.
+5. **PC booted up, but Online Probe did not turn green?**
+   - Make sure you entered the machine's unicast LAN IP (not `255.255.255.255`), and if its firewall drops default ports, set a custom **Probe Port** (e.g. `3389`, `22`, `80`) on that device card.
+
+</details>
 
 ---
 
 ## Running Tests
 
 ```bash
-# Python server + Windows desktop tests (34 tests)
+# Python server + Windows desktop tests (64 tests)
 python -m unittest discover -s tests -p "test_*.py" -v
 
-# WebUI core logic tests (14 tests)
+# WebUI core logic + QR tests (30 tests)
 node --test tests/test_web_core.mjs
 ```
 
 ---
 
-## Contributing & Support
+## License & Support
 
+- Released under the [MIT License](LICENSE).
 - Found an issue, want to share router/NIC compatibility tips, or willing to help test the iOS build? Please open an [Issue](https://github.com/dhc316/relax-WakeOnLan/issues) or submit a PR!
 - If **Relax WakeOnLan** is useful to you, **thank you for giving it a Star ⭐!**

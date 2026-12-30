@@ -106,8 +106,9 @@ async def probe_devices(
 
     async def check_one(dev: dict):
         async with sem:
+            ports = [dev["probe_port"], *DEFAULT_PROBE_PORTS] if dev.get("probe_port") else None
             statuses[dev["id"]] = await probe_host(
-                dev.get("ip", ""), timeout=timeout, interfaces=interfaces
+                dev.get("ip", ""), ports=ports, timeout=timeout, interfaces=interfaces
             )
 
     tasks = [asyncio.create_task(check_one(d)) for d in devices]

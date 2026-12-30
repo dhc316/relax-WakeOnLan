@@ -52,6 +52,22 @@ data class UiStrings(
     val labelMac: String,
     val labelIp: String,
     val labelPort: String,
+    val labelProbePort: String,
+    val probePortPh: String,
+    val badgeConfirmed: String,
+    val badgeArpCache: String,
+    val pinnedTag: String,
+    val pinWidgetDesc: String,
+    val importPairingBtn: String,
+    val dialogPairingTitle: String,
+    val dialogPairingHint: String,
+    val schedulesTitle: String,
+    val schedulesSub: String,
+    val emptySchedules: String,
+    val addScheduleBtn: String,
+    val runNowBtn: String,
+    val dialogScheduleTitle: String,
+    val dialogCronLabel: String,
     val btnSaveDevice: String,
     val btnUpdateDevice: String,
     val btnServerDevices: String,
@@ -139,8 +155,20 @@ data class UiStrings(
             "魔术包已发送，正在等待主机上线..." to "Packet sent, waiting for host to boot...",
             "主机已上线" to "Host is online!",
             "魔术包已发送（主机暂未响应探测）" to "Packet sent (host did not reply yet)"
+            ,"配对信息无效" to "Invalid pairing payload"
+            ,"已固定快捷唤醒设备" to "Pinned to Widget & Quick Tile"
+            ,"已取消固定" to "Unpinned from Widget & Quick Tile"
+            ,"计划已创建" to "Schedule created"
+            ,"计划已启用" to "Schedule enabled"
+            ,"计划已停用" to "Schedule paused"
+            ,"计划已删除" to "Schedule deleted"
+            ,"计划已执行" to "Schedule executed"
+            ,"探测端口必须在 1–65535 之间" to "Probe port must be 1–65535"
         )
         exact[raw]?.let { return it }
+        Regex("^已导入服务端[:：]\\s*(.+)$").find(raw)?.let { m ->
+            return "Imported server: ${m.groupValues[1]}"
+        }
         Regex("已(?:通过服务端)?发送\\s*(\\d+)\\s*个魔术包").find(raw)?.let { m ->
             return "Sent ${m.groupValues[1]} magic packet(s)"
         }
@@ -185,6 +213,22 @@ fun resolveStrings(language: AppLanguage): UiStrings {
             labelMac = "MAC Address",
             labelIp = "Target IP / Broadcast",
             labelPort = "Port",
+            labelProbePort = "Probe",
+            probePortPh = "Auto",
+            badgeConfirmed = "Confirmed",
+            badgeArpCache = "ARP Cache",
+            pinnedTag = "Widget",
+            pinWidgetDesc = "Pin to Widget & Quick Tile",
+            importPairingBtn = "Paste Pairing",
+            dialogPairingTitle = "Import Pairing Link",
+            dialogPairingHint = "Paste relaxwol://pair?... or JSON from WebUI Settings",
+            schedulesTitle = "Scheduled Wake (Cron)",
+            schedulesSub = "Server-side automatic LAN wake schedules",
+            emptySchedules = "No scheduled wakes configured yet",
+            addScheduleBtn = "Add Schedule",
+            runNowBtn = "Run",
+            dialogScheduleTitle = "New Wake Schedule",
+            dialogCronLabel = "Cron (min hr dom mon dow)",
             btnSaveDevice = "Save Device",
             btnUpdateDevice = "Update",
             btnServerDevices = "Server List",
@@ -234,7 +278,7 @@ fun resolveStrings(language: AppLanguage): UiStrings {
             labelRepeatCount = "Repeat (1-10)",
             saveParamsBtn = "Save Settings",
             aboutTitle = "About Relax WakeOnLan",
-            aboutDesc = "Relax WakeOnLan v1.0.0 · Direct LAN UDP WoL & Remote Server Relay",
+            aboutDesc = "Relax WakeOnLan v1.2.0 · Direct LAN UDP WoL, Remote Relay, QR Pairing & Cron Schedules",
             dialogAddServerTitle = "Add Remote Server",
             dialogEditServerTitle = "Edit Server",
             dialogNameLabel = "Name",
@@ -275,6 +319,22 @@ fun resolveStrings(language: AppLanguage): UiStrings {
             labelMac = "MAC 地址",
             labelIp = "目标 IP / 广播地址",
             labelPort = "端口",
+            labelProbePort = "探测端口",
+            probePortPh = "自动",
+            badgeConfirmed = "已确认在线",
+            badgeArpCache = "ARP 缓存",
+            pinnedTag = "小组件",
+            pinWidgetDesc = "固定到桌面小组件与快捷开关",
+            importPairingBtn = "导入配对链接",
+            dialogPairingTitle = "导入配对链接",
+            dialogPairingHint = "粘贴 WebUI 设置页复制的 relaxwol://pair?... 或 JSON",
+            schedulesTitle = "定时唤醒计划（Cron）",
+            schedulesSub = "服务端按 5 段 Cron 表达式在内网定时发送魔术包",
+            emptySchedules = "尚未添加定时计划",
+            addScheduleBtn = "新建计划",
+            runNowBtn = "执行",
+            dialogScheduleTitle = "新建定时唤醒计划",
+            dialogCronLabel = "Cron 表达式（分 时 日 月 周）",
             btnSaveDevice = "保存设备",
             btnUpdateDevice = "更新保存",
             btnServerDevices = "服务端设备",
@@ -324,7 +384,7 @@ fun resolveStrings(language: AppLanguage): UiStrings {
             labelRepeatCount = "连发包数 (1-10)",
             saveParamsBtn = "保存参数",
             aboutTitle = "关于轻醒 Relax WakeOnLan",
-            aboutDesc = "Relax WakeOnLan v1.0.0 · 支持直接局域网 UDP 魔术包与远程服务端中继唤醒",
+            aboutDesc = "Relax WakeOnLan v1.2.0 · 直连局域网 WoL、远程中继、扫码配对、小组件与定时计划",
             dialogAddServerTitle = "添加远程服务端",
             dialogEditServerTitle = "编辑服务端",
             dialogNameLabel = "名称",

@@ -1,5 +1,7 @@
 services:
   quickwake:
+    # NAS / soft router: replace the build block below with this prebuilt image:
+    # image: ghcr.io/dhc316/relax-wakeonlan:latest
     build:
       context: ..
       dockerfile: deploy/Dockerfile

@@ -5,16 +5,23 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from .models import APIError, DeviceCreate, DeviceUpdate, Settings, WakeRequest, now_iso
+from .models import (APIError, DeviceCreate, DeviceUpdate, ScheduleCreate, ScheduleUpdate,
+                     Settings, WakeRequest, now_iso)
 
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, mac TEXT NOT NULL, ip TEXT NOT NULL,
     port INTEGER NOT NULL, note TEXT NOT NULL, favorite INTEGER NOT NULL,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_woken_at TEXT
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_woken_at TEXT, probe_port INTEGER
 );
 CREATE INDEX IF NOT EXISTS device_mac ON devices(mac);
+CREATE TABLE IF NOT EXISTS schedules (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, device_id TEXT, mac TEXT NOT NULL,
+    ip TEXT NOT NULL, port INTEGER NOT NULL, cron TEXT NOT NULL, enabled INTEGER NOT NULL,
+    last_run_at TEXT, last_status TEXT, last_message TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS wake_history (
     id TEXT PRIMARY KEY, device_id TEXT, device_name TEXT NOT NULL,
     mac TEXT NOT NULL, ip TEXT NOT NULL, port INTEGER NOT NULL, mode TEXT NOT NULL,
@@ -38,6 +45,12 @@ def _device(row: sqlite3.Row | None) -> dict:
     return {**row, "favorite": bool(row["favorite"])}
 
 
+def _schedule(row: sqlite3.Row | None) -> dict:
+    if row is None:
+        raise APIError(404, "NOT_FOUND", "Schedule not found")
+    return {**row, "enabled": bool(row["enabled"])}
+
+
 class Store:
     def __init__(self, data_dir: Path):
         directory = Path(data_dir)
@@ -47,6 +60,9 @@ class Store:
         self.path.touch(mode=0o600, exist_ok=True)
         with self._connection() as db:
             db.executescript(_SCHEMA)
+            db.execute("BEGIN IMMEDIATE")
+            if not any(col["name"] == "probe_port" for col in db.execute("PRAGMA table_info(devices)")):
+                db.execute("ALTER TABLE devices ADD COLUMN probe_port INTEGER")
 
     @contextmanager
     def _connection(self, *, write=False):
@@ -111,8 +127,9 @@ class Store:
                     updated_at=now, last_woken_at=None)
         with self._connection(write=True) as db:
             db.execute(
-                "INSERT INTO devices VALUES (:id,:name,:mac,:ip,:port,:note,:favorite,"
-                ":created_at,:updated_at,:last_woken_at)", data,
+                "INSERT INTO devices (id,name,mac,ip,port,note,favorite,created_at,updated_at,"
+                "last_woken_at,probe_port) VALUES (:id,:name,:mac,:ip,:port,:note,:favorite,"
+                ":created_at,:updated_at,:last_woken_at,:probe_port)", data,
             )
         return data
 
@@ -122,7 +139,7 @@ class Store:
             data.update(changes.model_dump(exclude_unset=True), updated_at=now_iso())
             db.execute(
                 "UPDATE devices SET name=:name, mac=:mac, ip=:ip, port=:port, note=:note, "
-                "favorite=:favorite, updated_at=:updated_at WHERE id=:id", data,
+                "probe_port=:probe_port, favorite=:favorite, updated_at=:updated_at WHERE id=:id", data,
             )
         return data
 
@@ -130,6 +147,57 @@ class Store:
         with self._connection(write=True) as db:
             if not db.execute("DELETE FROM devices WHERE id=?", (device_id,)).rowcount:
                 raise APIError(404, "NOT_FOUND", "Device not found")
+
+    def schedules(self) -> list[dict]:
+        with self._connection() as db:
+            return [_schedule(row) for row in db.execute("SELECT * FROM schedules ORDER BY rowid DESC")]
+
+    def get_schedule(self, schedule_id: str) -> dict:
+        with self._connection() as db:
+            return _schedule(db.execute("SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone())
+
+    def create_schedule(self, schedule: ScheduleCreate) -> dict:
+        now = now_iso()
+        data = dict(schedule.model_dump(), id=str(uuid4()), created_at=now, updated_at=now,
+                    last_run_at=None, last_status=None, last_message=None)
+        with self._connection(write=True) as db:
+            db.execute(
+                "INSERT INTO schedules (id,name,device_id,mac,ip,port,cron,enabled,created_at,updated_at) "
+                "VALUES (:id,:name,:device_id,:mac,:ip,:port,:cron,:enabled,:created_at,:updated_at)", data,
+            )
+        return data
+
+    def update_schedule(self, schedule_id: str, changes: ScheduleUpdate) -> dict:
+        with self._connection(write=True) as db:
+            data = _schedule(db.execute("SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone())
+            data.update(changes.model_dump(exclude_unset=True), updated_at=now_iso())
+            db.execute(
+                "UPDATE schedules SET name=:name, device_id=:device_id, mac=:mac, ip=:ip, "
+                "port=:port, cron=:cron, enabled=:enabled, updated_at=:updated_at WHERE id=:id", data,
+            )
+        return data
+
+    def delete_schedule(self, schedule_id: str):
+        with self._connection(write=True) as db:
+            if not db.execute("DELETE FROM schedules WHERE id=?", (schedule_id,)).rowcount:
+                raise APIError(404, "NOT_FOUND", "Schedule not found")
+
+    def claim_schedule_run(self, schedule: dict, run_at: str) -> bool:
+        # Reserve the local ISO minute atomically across ticks, manual requests and workers.
+        # Only advance the clock, even when a DST change repeats an entire local hour.
+        with self._connection(write=True) as db:
+            return db.execute(
+                "UPDATE schedules SET last_run_at=?, last_status=NULL, last_message=NULL "
+                "WHERE id=? AND updated_at=? AND coalesce(substr(last_run_at,1,16), '') < ?",
+                (run_at, schedule["id"], schedule["updated_at"], run_at[:16]),
+            ).rowcount == 1
+
+    def mark_schedule_run(self, schedule_id: str, run_at: str, status: str, message: str):
+        with self._connection(write=True) as db:
+            db.execute(
+                "UPDATE schedules SET last_status=?, last_message=?, updated_at=? "
+                "WHERE id=? AND last_run_at=?", (status, message, now_iso(), schedule_id, run_at),
+            )
 
     def record_wake(self, request: WakeRequest, success: bool, message: str) -> dict:
         with self._connection(write=True) as db:

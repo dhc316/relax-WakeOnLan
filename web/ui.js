@@ -181,12 +181,17 @@
           .map((d) => {
             const title = d.hostname && d.hostname !== d.ip ? d.hostname : d.ip;
             const savedBadge = d.saved_device_id ? `<span class="tiny-badge">${escapeHtml(t("badgeSaved"))}</span>` : "";
+            const confirmed = d.reachability === "confirmed";
+            const reachBadge = `<span class="tiny-badge ${confirmed ? "is-ok" : "is-cache"}">${escapeHtml(
+              confirmed ? t("badgeConfirmed") : t("badgeArpCache")
+            )}</span>`;
             return `
               <div class="drawer-item" data-action="select-lan" data-mac="${escapeHtml(d.mac)}" data-ip="${escapeHtml(d.ip)}" data-host="${escapeHtml(title)}">
                 <div class="drawer-item-body">
                   <div class="drawer-item-title">
-                    <span class="status-dot ${d.online ? "is-online" : ""}"></span>
+                    <span class="status-dot ${confirmed ? "is-online" : ""}"></span>
                     <span>${escapeHtml(title)}</span>
+                    ${reachBadge}
                     ${savedBadge}
                   </div>
                   <div class="drawer-item-sub mono">${escapeHtml(d.ip)} · ${escapeHtml(d.mac)}</div>
@@ -291,6 +296,70 @@
       .join("");
   }
 
+  function renderPairingQr(state) {
+    const box = $("pairing-qr-box");
+    const urlInput = $("pairing-url-input");
+    if (!box || !urlInput) return;
+    const info = state.serverInfo;
+    if (!info?.api_key) {
+      box.innerHTML = "";
+      return;
+    }
+    const fallbackUrl =
+      window.location.origin && /^https?:/i.test(window.location.origin)
+        ? window.location.origin
+        : info.lan_urls?.[0] || `http://127.0.0.1:${info.port || 8787}`;
+    if (!urlInput.value && document.activeElement !== urlInput) {
+      urlInput.value = info.lan_urls?.[0] || fallbackUrl;
+    }
+    const activeUrl = (urlInput.value || fallbackUrl).trim();
+    try {
+      const uri = window.QuickWakeValidators.buildPairingUri({
+        url: activeUrl,
+        apiKey: info.api_key,
+        name: info.hostname || "Relax WakeOnLan",
+      });
+      box.dataset.pairingUri = uri;
+      box.innerHTML = window.QuickWakeQr ? window.QuickWakeQr.toSvg(uri, { margin: 2 }) : "";
+    } catch {
+      box.dataset.pairingUri = "";
+      box.innerHTML = `<span style="font-size:11px;color:var(--ink-muted);text-align:center;">Invalid URL</span>`;
+    }
+  }
+
+  function renderSchedules(state) {
+    const container = $("settings-schedules-list");
+    if (!container) return;
+    const list = state.schedules || [];
+    if (!list.length) {
+      container.innerHTML = `<div class="empty-state" style="padding:20px 10px;">${escapeHtml(t("emptySchedules"))}</div>`;
+      return;
+    }
+    container.innerHTML = list
+      .map((s, idx) => {
+        const divider = idx > 0 ? `<div class="settings-divider"></div>` : "";
+        const nextDesc = s.enabled && s.next_run_at
+          ? `${t("nextRunPrefix")}${formatTime(s.next_run_at)}`
+          : t("schedulePaused");
+        return `
+          ${divider}
+          <div class="settings-row">
+            <button class="schedule-toggle ${s.enabled ? "is-on" : ""}" type="button" data-schedule-toggle="${escapeHtml(s.id)}" data-enabled="${s.enabled ? "1" : "0"}" aria-label="Toggle"></button>
+            <div class="row-body">
+              <div class="row-title">${escapeHtml(s.name)} <span class="tiny-badge mono">${escapeHtml(s.cron)}</span></div>
+              <div class="row-desc mono">${escapeHtml(s.mac)} · ${escapeHtml(nextDesc)}</div>
+            </div>
+            <div class="row-actions">
+              <button class="tag-btn is-accent" type="button" data-schedule-run="${escapeHtml(s.id)}">${escapeHtml(t("runNowBtn"))}</button>
+              <button class="item-icon-btn is-danger" type="button" data-schedule-del="${escapeHtml(s.id)}" title="${escapeHtml(t("tooltipDelete"))}">
+                <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M4 6H20M9 6V3H15V6M6 6L7 21H17L18 6"/></svg>
+              </button>
+            </div>
+          </div>`;
+      })
+      .join("");
+  }
+
   function render(state) {
     applyStaticTranslations();
 
@@ -371,6 +440,7 @@
     setInputIfChanged($("input-mac"), state.draftMac);
     setInputIfChanged($("input-ip"), state.draftIp);
     setInputIfChanged($("input-port"), state.draftPort || 9);
+    setInputIfChanged($("input-probe-port"), state.draftProbePort ?? "");
 
     const idx = state.savedDevices.findIndex((d) => d.id === state.selectedDeviceId);
     $("device-counter").textContent = idx >= 0 ? `${idx + 1}/${state.savedDevices.length}` : t("counterNew");
@@ -409,6 +479,8 @@
     renderQuickStrip(state);
     renderDrawerList(state);
     renderSettingsServers(state);
+    renderPairingQr(state);
+    renderSchedules(state);
 
     if (state.toast && state.toast.id !== lastToastId) {
       lastToastId = state.toast.id;
@@ -545,6 +617,7 @@
     });
     $("input-ip").addEventListener("input", (e) => core.setDraft({ ip: e.target.value.trim() }));
     $("input-port").addEventListener("input", (e) => core.setDraft({ port: Number(e.target.value) || 9 }));
+    $("input-probe-port")?.addEventListener("input", (e) => core.setDraft({ probePort: e.target.value.trim() }));
     $("btn-edit-name-focus").addEventListener("click", () => $("input-device-name").focus());
 
     $("btn-save-device").addEventListener("click", () => core.saveCurrentDevice());
@@ -597,6 +670,79 @@
     });
     $("btn-copy-key").addEventListener("click", () => {
       copyText(core.getState().serverInfo?.api_key || "", t("copyLabelKey"));
+    });
+    $("pairing-url-input")?.addEventListener("input", () => renderPairingQr(core.getState()));
+    $("btn-copy-pairing")?.addEventListener("click", () => {
+      const uri = $("pairing-qr-box")?.dataset.pairingUri;
+      if (uri) copyText(uri, t("copyLabelPairing"));
+    });
+    $("btn-import-pairing")?.addEventListener("click", async () => {
+      const raw = window.prompt(t("promptImportPairing"), "");
+      if (raw && raw.trim()) {
+        await core.importPairingPayload(raw.trim());
+      }
+    });
+
+    $("btn-add-schedule")?.addEventListener("click", () => {
+      const st = core.getState();
+      const sel = $("schedule-device-select");
+      sel.innerHTML =
+        `<option value="">${escapeHtml(t("modalScheduleManual"))}</option>` +
+        st.savedDevices
+          .map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name || d.mac)} (${escapeHtml(d.mac)})</option>`)
+          .join("");
+      $("schedule-name-input").value = "";
+      $("schedule-mac-input").value = st.draftMac || "";
+      $("schedule-ip-input").value = st.draftIp || "";
+      $("schedule-port-input").value = st.draftPort || 9;
+      $("schedule-cron-input").value = "30 8 * * 1-5";
+      $("schedule-modal").hidden = false;
+    });
+    $("btn-close-schedule-modal")?.addEventListener("click", () => {
+      $("schedule-modal").hidden = true;
+    });
+    $("schedule-device-select")?.addEventListener("change", (e) => {
+      const dev = core.getState().savedDevices.find((d) => d.id === e.target.value);
+      if (dev) {
+        $("schedule-name-input").value = $("schedule-name-input").value || dev.name || "";
+        $("schedule-mac-input").value = dev.mac || "";
+        $("schedule-ip-input").value = dev.ip || "";
+        $("schedule-port-input").value = dev.port || 9;
+      }
+    });
+    $("schedule-modal")?.addEventListener("click", (e) => {
+      const preset = e.target.closest("[data-cron-preset]");
+      if (preset) $("schedule-cron-input").value = preset.dataset.cronPreset;
+    });
+    $("schedule-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const selId = $("schedule-device-select").value || null;
+      const created = await core.createSchedule({
+        name: $("schedule-name-input").value.trim(),
+        device_id: selId,
+        mac: $("schedule-mac-input").value.trim(),
+        ip: $("schedule-ip-input").value.trim(),
+        port: Number($("schedule-port-input").value) || 9,
+        cron: $("schedule-cron-input").value.trim(),
+        enabled: true,
+      });
+      if (created) $("schedule-modal").hidden = true;
+    });
+    $("settings-schedules-list")?.addEventListener("click", (e) => {
+      const toggle = e.target.closest("[data-schedule-toggle]");
+      if (toggle) {
+        core.toggleSchedule(toggle.dataset.scheduleToggle, toggle.dataset.enabled !== "1");
+        return;
+      }
+      const runBtn = e.target.closest("[data-schedule-run]");
+      if (runBtn) {
+        core.runSchedule(runBtn.dataset.scheduleRun);
+        return;
+      }
+      const delBtn = e.target.closest("[data-schedule-del]");
+      if (delBtn) {
+        core.deleteSchedule(delBtn.dataset.scheduleDel);
+      }
     });
     $("btn-rotate-key").addEventListener("click", async () => {
       if (window.confirm(t("rotateKeyConfirm"))) {

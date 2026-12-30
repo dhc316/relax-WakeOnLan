@@ -3,13 +3,20 @@ package com.quickwake.app.core
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.IOException
+import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 class AppViewModel internal constructor(
     application: Application,
@@ -28,6 +35,7 @@ class AppViewModel internal constructor(
     private var refreshJob: Job? = null
     private var resetJob: Job? = null
     private var probeJob: Job? = null
+    private var scheduleRevision = 0L
     private var draftServer = current.activeServer.takeIf { current.mode == WakeMode.SERVER }
     private val creating = mutableSetOf<Triple<String, String, String>>()
 
@@ -36,9 +44,25 @@ class AppViewModel internal constructor(
     }
 
     // All mutations, including network continuations, run on the ViewModel's main dispatcher.
-    private fun persist(next: AppUiState) {
-        state.value = next
-        storage.save(next)
+    private fun persist(next: AppUiState, clearHistory: Boolean = false) {
+        val previous = current
+        state.value = storage.update { latest ->
+            // Headless wakes may have finished while this ViewModel remained alive.
+            if (latest.history == previous.history) return@update next
+            val saved = latest.savedDevices.associateBy { it.id }
+            next.copy(
+                history = if (clearHistory) emptyList() else
+                    (latest.history + next.history).distinctBy { it.id }.sortedByDescending { it.timestampMs }.take(HISTORY_LIMIT),
+                savedDevices = next.savedDevices.map { device ->
+                    val last = saved[device.id]?.takeIf { it.mac == device.mac }?.lastWokenAt
+                    if (last != null && last > (device.lastWokenAt ?: 0)) device.copy(lastWokenAt = last) else device
+                }
+            )
+        }
+        if (previous.pinnedWidgetDeviceId != next.pinnedWidgetDeviceId ||
+            storage.resolveQuickTarget(previous) != storage.resolveQuickTarget(current)) {
+            runCatching { QuickWakeWidgetProvider.refreshAll(getApplication()) }
+        }
     }
 
     private fun toast(message: String?) {
@@ -48,24 +72,31 @@ class AppViewModel internal constructor(
     fun clearToast() = toast(null)
 
     fun setMode(mode: WakeMode) {
+        switchMode(mode)
+        if (mode == WakeMode.SERVER) refreshServerData()
+    }
+
+    private fun switchMode(mode: WakeMode) {
         if (mode != current.mode) {
             val blank = current.draftMac.isBlank() && current.draftName.isBlank()
             val next = current.copy(mode = mode, selectedDeviceId = null)
             if (mode == WakeMode.SERVER) draftServer = next.activeServer
             persist(if (blank) next.blankDraft() else next)
         }
-        if (mode == WakeMode.SERVER) refreshServerData()
     }
 
     fun updateDraftName(value: String) { state.value = current.copy(draftName = value) }
     fun updateDraftMac(value: String) { state.value = current.copy(draftMac = MacUtils.formatInput(value)) }
     fun updateDraftIp(value: String) { state.value = current.copy(draftIp = value.trim()) }
     fun updateDraftPort(value: String) { state.value = current.copy(draftPort = value.trim()) }
+    fun updateDraftProbePort(value: String) {
+        state.value = current.copy(draftProbePort = value.filter { it in '0'..'9' })
+    }
 
     private fun AppUiState.blankDraft(): AppUiState {
         draftServer = activeServer.takeIf { mode == WakeMode.SERVER }
         val defaults = if (mode == WakeMode.DIRECT) directSettings else DirectWolSettings()
-        return copy(selectedDeviceId = null, draftName = "", draftMac = "",
+        return copy(selectedDeviceId = null, draftName = "", draftMac = "", draftProbePort = "",
             draftIp = defaults.defaultBroadcast, draftPort = defaults.defaultPort.toString())
     }
 
@@ -75,7 +106,8 @@ class AppViewModel internal constructor(
         val next = current.copy(
             mode = if (device.source == "server") WakeMode.SERVER else WakeMode.DIRECT,
             selectedDeviceId = device.id, draftName = device.name, draftMac = device.mac,
-            draftIp = device.ip, draftPort = device.port.toString()
+            draftIp = device.ip, draftPort = device.port.toString(),
+            draftProbePort = device.probePort?.toString().orEmpty()
         )
         draftServer = next.activeServer.takeIf { next.mode == WakeMode.SERVER }
         if (next.mode != current.mode) persist(next) else state.value = next
@@ -87,7 +119,8 @@ class AppViewModel internal constructor(
         persist(current.copy(
             mode = WakeMode.SERVER, selectedDeviceId = device.savedDeviceId,
             draftName = saved?.name ?: device.hostname.ifBlank { device.ip },
-            draftMac = device.mac, draftIp = device.ip, draftPort = saved?.port?.toString() ?: "9"
+            draftMac = device.mac, draftIp = device.ip, draftPort = saved?.port?.toString() ?: "9",
+            draftProbePort = saved?.probePort?.toString().orEmpty()
         ))
     }
 
@@ -102,6 +135,8 @@ class AppViewModel internal constructor(
         val draft = current
         val port = draft.draftPort.toIntOrNull() ?: 0
         validate(draft.draftMac, draft.draftIp, port)?.let { return toast(it) }
+        val probePort = draft.draftProbePort.toIntOrNull()?.takeIf { it in 1..65535 }
+        if (draft.draftProbePort.isNotEmpty() && probePort == null) return toast("探测端口必须在 1–65535 之间")
         val mac = MacUtils.normalize(draft.draftMac) ?: return
         val remote = draft.mode == WakeMode.SERVER
         val devices = if (remote) draft.serverDevices else draft.savedDevices
@@ -109,8 +144,8 @@ class AppViewModel internal constructor(
             ?: devices.find { it.mac == mac }
         val name = draft.draftName.trim().ifEmpty { mac }
         val ip = if (remote) draft.draftIp else draft.draftIp.ifBlank { draft.directSettings.defaultBroadcast }
-        val device = existing?.copy(name = name, mac = mac, ip = ip, port = port)
-            ?: SavedDevice(if (remote) "" else newId(), name, mac, ip, port)
+        val device = existing?.copy(name = name, mac = mac, ip = ip, port = port, probePort = probePort)
+            ?: SavedDevice(if (remote) "" else newId(), name, mac, ip, port, probePort = probePort)
         if (!remote) {
             draftServer = null
             persist(draft.copy(savedDevices = devices.upsert(device), selectedDeviceId = device.id,
@@ -126,8 +161,9 @@ class AppViewModel internal constructor(
         }) { saved ->
             val unchanged = current.mode == draft.mode && current.selectedDeviceId == draft.selectedDeviceId &&
                 current.draftMac == draft.draftMac && current.draftName == draft.draftName &&
-                current.draftIp == draft.draftIp && current.draftPort == draft.draftPort
-            state.value = current.copy(serverDevices = current.serverDevices.upsert(saved), toastMessage = "设备已保存")
+                current.draftIp == draft.draftIp && current.draftPort == draft.draftPort &&
+                current.draftProbePort == draft.draftProbePort
+            persist(current.copy(serverDevices = current.serverDevices.upsert(saved), toastMessage = "设备已保存"))
             if (unchanged) selectSavedDevice(saved)
         }
     }
@@ -151,14 +187,15 @@ class AppViewModel internal constructor(
         val server = current.activeServer ?: return
         val device = current.serverDevices.find { it.id == deviceId } ?: return
         editRemote(server, { api.saveDevice(server, device.copy(name = name)) }) {
-            state.value = renamed(it).copy(serverDevices = current.serverDevices.upsert(it))
+            persist(renamed(it).copy(serverDevices = current.serverDevices.upsert(it)))
         }
     }
 
     fun deleteSavedDevice(deviceId: String) {
         fun deleted(): AppUiState {
             val next = if (current.selectedDeviceId == deviceId) current.blankDraft() else current
-            return next.copy(toastMessage = "设备已删除")
+            return next.copy(toastMessage = "设备已删除",
+                pinnedWidgetDeviceId = next.pinnedWidgetDeviceId?.takeUnless { it == deviceId })
         }
         if (current.savedDevices.any { it.id == deviceId }) {
             persist(deleted().copy(savedDevices = current.savedDevices.filterNot { it.id == deviceId }))
@@ -167,7 +204,7 @@ class AppViewModel internal constructor(
         val server = current.activeServer ?: return
         if (current.serverDevices.none { it.id == deviceId }) return
         editRemote(server, { api.deleteDevice(server, deviceId) }) {
-            state.value = deleted().copy(serverDevices = current.serverDevices.filterNot { it.id == deviceId })
+            persist(deleted().copy(serverDevices = current.serverDevices.filterNot { it.id == deviceId }))
         }
     }
 
@@ -177,7 +214,7 @@ class AppViewModel internal constructor(
             if (!isCurrent(server)) return@launch
             result.onSuccess {
                 apply(it)
-                refreshServerData()
+                refreshAfterDeviceChange()
             }.onFailure { toast(it.message ?: "设备操作失败") }
         }
     }
@@ -254,7 +291,7 @@ class AppViewModel internal constructor(
             }
             if (server != null && isCurrent(server)) {
                 connection(server, outcome.exceptionOrNull())
-                if (outcome.isSuccess) refreshServerData()
+                if (outcome.isSuccess) refreshAfterDeviceChange()
             }
         }
     }
@@ -282,7 +319,8 @@ class AppViewModel internal constructor(
                 val online = if (route == WakeMode.SERVER && server != null) {
                     api.probeHost(server, ip).getOrDefault(false)
                 } else {
-                    HostProber.probe(ip)
+                    val port = current.savedDevices.find { it.id == deviceId && it.ip == ip }?.probePort
+                    probeDirect(ip, port, 900)
                 }
                 if (online) {
                     val updated = if (deviceId != null) {
@@ -316,6 +354,24 @@ class AppViewModel internal constructor(
         }
     }
 
+    // HostProber owns the private default list. Only try the extra port here.
+    private suspend fun probeDirect(ip: String, port: Int?, timeoutMs: Int): Boolean {
+        if (port != null && MacUtils.isUnicastProbeIp(ip)) {
+            val responded = withContext(Dispatchers.IO) {
+                try {
+                    Socket().use { it.connect(InetSocketAddress(ip.trim(), port), timeoutMs) }
+                    true
+                } catch (_: ConnectException) {
+                    true // A TCP refusal also confirms the host is up.
+                } catch (_: IOException) {
+                    false
+                }
+            }
+            if (responded) return true
+        }
+        return HostProber.probe(ip, timeoutMs)
+    }
+
     fun refreshDeviceStatuses() {
         val server = current.activeServer
         if (current.mode == WakeMode.SERVER && server != null) {
@@ -331,7 +387,7 @@ class AppViewModel internal constructor(
                 val map = mutableMapOf<String, Boolean>()
                 for (dev in locals) {
                     if (MacUtils.isUnicastProbeIp(dev.ip)) {
-                        map[dev.id] = HostProber.probe(dev.ip, timeoutMs = 600)
+                        map[dev.id] = probeDirect(dev.ip, dev.probePort, timeoutMs = 600)
                     }
                 }
                 state.value = current.copy(deviceStatuses = current.deviceStatuses + map)
@@ -339,7 +395,21 @@ class AppViewModel internal constructor(
         }
     }
 
-    fun clearHistory() = persist(current.copy(history = emptyList()))
+    fun clearHistory() = persist(current.copy(history = emptyList()), clearHistory = true)
+
+    fun pinDeviceForQuickAction(deviceId: String?) {
+        val pinned = deviceId?.takeUnless { it == current.pinnedWidgetDeviceId }
+        persist(current.copy(pinnedWidgetDeviceId = pinned,
+            toastMessage = if (pinned == null) "已取消固定" else "已固定快捷唤醒设备"))
+    }
+
+    fun importPairingPayload(raw: String): Boolean {
+        val payload = PairingParser.parse(raw) ?: return invalid("配对信息无效")
+        if (!upsertServer(null, payload.name, payload.baseUrl, payload.apiKey)) return false
+        switchMode(WakeMode.SERVER)
+        toast("已导入服务端：${payload.name}")
+        return true
+    }
 
     private fun invalid(message: String?): Boolean {
         toast(message)
@@ -368,14 +438,22 @@ class AppViewModel internal constructor(
     private fun activate(servers: List<ServerProfile>, id: String?) {
         refreshJob?.cancel()
         val previous = current
+        val sameServer = previous.activeServer?.let { old ->
+            servers.any { it.id == id && it.id == old.id && it.baseUrl == old.baseUrl && it.apiKey == old.apiKey }
+        } == true
         val next = previous.copy(
-            servers = servers, activeServerId = id, serverDevices = emptyList(), onlineLanDevices = emptyList(), lanWarning = null,
+            servers = servers, activeServerId = id, onlineLanDevices = emptyList(), lanWarning = null,
+            serverDevices = if (sameServer) previous.serverDevices else emptyList(),
+            schedules = if (sameServer) previous.schedules else emptyList(),
+            pinnedWidgetDeviceId = previous.pinnedWidgetDeviceId?.takeUnless { pin ->
+                !sameServer && previous.serverDevices.any { it.id == pin }
+            },
             serverConnected = false, serverStatusText = "未连接服务端", isScanningLan = false, isRefreshingServer = false
         )
         val stale = draftServer?.let { it.id != id || it.baseUrl != next.activeServer?.baseUrl } == true
         if (next.mode == WakeMode.SERVER) draftServer = next.activeServer
         persist(if (stale) next.blankDraft() else next)
-        if (id != null) refreshServerData()
+        if (id != null) refreshAfterDeviceChange()
     }
 
     fun testServer(baseUrl: String, apiKey: String, onResult: (Boolean, String) -> Unit) {
@@ -402,7 +480,60 @@ class AppViewModel internal constructor(
         if (next.servers != current.servers) persist(next) else state.value = next
     }
 
-    fun refreshServerData(scanLan: Boolean = false) {
+    fun createSchedule(name: String, mac: String, ip: String, port: Int, cron: String, deviceId: String? = null) {
+        validate(mac, ip.trim(), port)?.let { return toast(it) }
+        if (name.isBlank() || cron.isBlank()) return toast("请填写计划名称和 Cron 表达式")
+        val normalized = MacUtils.normalize(mac) ?: return
+        editSchedule("计划已创建") { server ->
+            api.createSchedule(server, name.trim(), normalized, ip.trim(), port, cron.trim(), deviceId)
+        }
+    }
+
+    fun toggleSchedule(scheduleId: String, enabled: Boolean) {
+        editSchedule(if (enabled) "计划已启用" else "计划已停用") { server ->
+            api.updateSchedule(server, scheduleId, JSONObject().put("enabled", enabled))
+        }
+    }
+
+    fun deleteSchedule(scheduleId: String) {
+        editSchedule("计划已删除", deleteId = scheduleId) { server ->
+            api.deleteSchedule(server, scheduleId).map { null }
+        }
+    }
+
+    fun runSchedule(scheduleId: String) {
+        editSchedule("计划已执行") { server -> api.runSchedule(server, scheduleId) }
+    }
+
+    private fun editSchedule(
+        message: String, deleteId: String? = null,
+        operation: suspend (ServerProfile) -> Result<WakeSchedule?>
+    ) {
+        val server = current.activeServer ?: return toast("请先配置服务端")
+        viewModelScope.launch {
+            val result = operation(server)
+            if (!isCurrent(server)) return@launch
+            result.onSuccess { saved ->
+                scheduleRevision++
+                val schedules = current.schedules
+                val updated = when {
+                    saved == null -> schedules.filterNot { it.id == deleteId }
+                    schedules.any { it.id == saved.id } -> schedules.map { if (it.id == saved.id) saved else it }
+                    else -> listOf(saved) + schedules
+                }
+                state.value = current.copy(schedules = updated, toastMessage = message)
+            }.onFailure { toast(it.message ?: "计划操作失败") }
+        }
+    }
+
+    private fun refreshAfterDeviceChange() {
+        // With automatic background checks disabled, keep implicit refreshes device-only.
+        refreshServerData(scanLan = false, includeSchedules = enableAutoProbe)
+    }
+
+    fun refreshServerData(scanLan: Boolean = false) = refreshServerData(scanLan, includeSchedules = true)
+
+    private fun refreshServerData(scanLan: Boolean, includeSchedules: Boolean) {
         val server = current.activeServer ?: return toast("请先配置服务端")
         refreshJob?.cancel()
         state.value = current.copy(isRefreshingServer = true, isScanningLan = scanLan)
@@ -412,14 +543,29 @@ class AppViewModel internal constructor(
             val lan = if (devices.isSuccess) api.fetchLan(server, scan = scanLan) else null
             if (!isCurrent(server)) return@launch
             val failure = devices.exceptionOrNull() ?: lan?.exceptionOrNull()
-            state.value = current.copy(
-                isRefreshingServer = false, isScanningLan = false,
+            val next = current.copy(
+                isScanningLan = false,
                 serverDevices = devices.getOrNull() ?: current.serverDevices,
                 onlineLanDevices = lan?.getOrNull()?.devices ?: current.onlineLanDevices,
                 lanWarning = lan?.getOrNull()?.warning,
                 toastMessage = failure?.message ?: current.toastMessage
             )
+            if (next.serverDevices != current.serverDevices) persist(next) else state.value = next
             connection(server, failure)
+            if (includeSchedules && devices.isSuccess) {
+                val revision = scheduleRevision
+                val schedules = api.fetchSchedules(server)
+                if (!isCurrent(server)) return@launch
+                if (revision == scheduleRevision) {
+                    schedules.onSuccess { state.value = current.copy(schedules = it) }
+                        .onFailure {
+                            if (it is ServerApiException && it.status == 404) {
+                                state.value = current.copy(schedules = emptyList())
+                            } else toast(it.message ?: "加载计划失败")
+                        }
+                }
+            }
+            state.value = current.copy(isRefreshingServer = false)
             if (enableAutoProbe && failure == null) refreshDeviceStatuses()
         }
     }

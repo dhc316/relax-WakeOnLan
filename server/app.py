@@ -1,6 +1,7 @@
 """QuickWake HTTP API and static WebUI host."""
 
 import socket
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
@@ -15,7 +16,9 @@ from . import __version__, probe, scanner, wol
 from .auth import Auth, key_hint
 from .config import Config, get_lan_interfaces, get_lan_ips
 from .models import (APIError, ChangePassword, DeviceCreate, DeviceUpdate, Login,
-                     ProbeRequest, Settings, Setup, WakeRequest, error_envelope)
+                     ProbeRequest, ScheduleCreate, ScheduleUpdate, Settings, Setup,
+                     WakeRequest, error_envelope)
+from .scheduler import WakeScheduler, schedule_response
 from .storage import Store
 
 
@@ -78,11 +81,22 @@ def create_app(config: Config | None = None) -> FastAPI:
     config = config or Config.from_env()
     store = Store(config.data_dir)
     auth = Auth(store, config)
+    scheduler = WakeScheduler(store)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        scheduler.start()
+        try:
+            yield
+        finally:
+            await run_in_threadpool(scheduler.stop)
+
     app = FastAPI(title="Relax WakeOnLan", version=__version__, redirect_slashes=False,
-                  dependencies=[Depends(no_store)],
+                  dependencies=[Depends(no_store)], lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.config = config
     app.state.store = store
+    app.state.scheduler = scheduler
     app.add_middleware(
         QuickWakeCORS,
         allow_origins=[o.strip() for o in config.allow_origins.split(",") if o.strip()],
@@ -181,6 +195,27 @@ def create_app(config: Config | None = None) -> FastAPI:
     def delete_device(device_id: str):
         store.delete_device(device_id)
         return {"deleted": True, "id": device_id}
+
+    @protected.get("/schedules")
+    def schedules():
+        return {"schedules": [schedule_response(row) for row in store.schedules()]}
+
+    @protected.post("/schedules", status_code=201)
+    def add_schedule(body: ScheduleCreate):
+        return {"schedule": schedule_response(store.create_schedule(body))}
+
+    @protected.put("/schedules/{schedule_id}")
+    def edit_schedule(schedule_id: str, body: ScheduleUpdate):
+        return {"schedule": schedule_response(store.update_schedule(schedule_id, body))}
+
+    @protected.delete("/schedules/{schedule_id}")
+    def delete_schedule(schedule_id: str):
+        store.delete_schedule(schedule_id)
+        return {"deleted": True, "id": schedule_id}
+
+    @protected.post("/schedules/{schedule_id}/run")
+    def run_schedule(schedule_id: str):
+        return scheduler.run_schedule_now(schedule_id)
 
     async def discover(refresh: bool):
         devices = await run_in_threadpool(store.devices)

@@ -20,6 +20,12 @@ struct LocalStorage {
         guard let data = defaults.data(forKey: key),
               var state = try? JSONDecoder().decode(Snapshot.self, from: data) else { return Snapshot() }
         state.history = Array(state.history.prefix(Self.historyLimit))
+        // v1 snapshots omit probePort; invalid persisted ports also mean automatic probing.
+        for index in state.devices.indices {
+            if let port = state.devices[index].probePort, !(1...65535).contains(port) {
+                state.devices[index].probePort = nil
+            }
+        }
         if !state.servers.contains(where: { $0.id == state.activeServerId }) {
             state.activeServerId = state.servers.first?.id
         }

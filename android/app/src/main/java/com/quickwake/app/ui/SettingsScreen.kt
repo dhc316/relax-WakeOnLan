@@ -32,9 +32,14 @@ fun SettingsScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onBack: () -> Unit,
     onAddServer: () -> Unit,
+    onImportPairing: () -> Unit = {},
     onEditServer: (ServerProfile) -> Unit,
     onSelectServer: (String) -> Unit,
     onDeleteServer: (String) -> Unit,
+    onAddSchedule: () -> Unit = {},
+    onToggleSchedule: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteSchedule: (String) -> Unit = {},
+    onRunSchedule: (String) -> Unit = {},
     onSaveDirectSettings: (String, Int, Int) -> Unit
 ) {
     val s = LocalStrings.current
@@ -175,17 +180,118 @@ fun SettingsScreen(
                         }
 
                         HorizontalDivider(color = Ink.Line)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onAddServer)
-                                .padding(vertical = 16.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Glyph("plus", modifier = Modifier.size(17.dp), tint = Ink.Blue)
-                            Spacer(Modifier.width(6.dp))
-                            Text(s.addServerBtn, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.Blue)
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(onClick = onAddServer)
+                                    .padding(vertical = 15.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Glyph("plus", modifier = Modifier.size(16.dp), tint = Ink.Blue)
+                                Spacer(Modifier.width(5.dp))
+                                Text(s.addServerBtn, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.Blue)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(onClick = onImportPairing)
+                                    .padding(vertical = 15.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Glyph("globe", modifier = Modifier.size(15.dp), tint = Ink.Dark)
+                                Spacer(Modifier.width(5.dp))
+                                Text(s.importPairingBtn, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Ink.Dark)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Server Cron Schedules
+            if (state.activeServer != null) {
+                Column {
+                    Text(s.schedulesTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
+                    Spacer(Modifier.height(4.dp))
+                    Text(s.schedulesSub, fontSize = 12.5.sp, color = Ink.Muted)
+                    Spacer(Modifier.height(12.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = Ink.Card,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .softShadow(26.dp, 0.10f, 8.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            if (state.schedules.isEmpty()) {
+                                Text(
+                                    s.emptySchedules,
+                                    fontSize = 13.5.sp,
+                                    color = Ink.Muted,
+                                    modifier = Modifier.padding(vertical = 18.dp, horizontal = 6.dp)
+                                )
+                            } else {
+                                state.schedules.forEachIndexed { idx, sch ->
+                                    if (idx > 0) HorizontalDivider(color = Ink.Line)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Switch(
+                                            checked = sch.enabled,
+                                            onCheckedChange = { onToggleSchedule(sch.id, it) }
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    sch.name,
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Ink.Dark,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                TinyTag(sch.cron, Ink.Blue)
+                                            }
+                                            Text(
+                                                sch.mac,
+                                                fontSize = 11.5.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = Ink.Muted
+                                            )
+                                        }
+                                        TextButton(onClick = { onRunSchedule(sch.id) }) {
+                                            Text(s.runNowBtn, fontSize = 12.5.sp, color = Ink.Blue)
+                                        }
+                                        IconButton(onClick = { onDeleteSchedule(sch.id) }, modifier = Modifier.size(32.dp)) {
+                                            Glyph("trash", modifier = Modifier.size(16.dp), tint = Ink.Muted)
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = Ink.Line)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onAddSchedule)
+                                    .padding(vertical = 15.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Glyph("plus", modifier = Modifier.size(16.dp), tint = Ink.Blue)
+                                Spacer(Modifier.width(6.dp))
+                                Text(s.addScheduleBtn, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ink.Blue)
+                            }
                         }
                     }
                 }

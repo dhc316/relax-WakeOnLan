@@ -33,7 +33,69 @@
     return Number.isSafeInteger(port) ? Math.min(65535, Math.max(1, port)) : 9;
   }
 
-  const validators = { normalizeMac, formatMacInput, isValidMac: (raw) => !!normalizeMac(raw), isValidIpv4, parsePort };
+  function parseOptionalPort(raw) {
+    if (raw == null) return null;
+    if (typeof raw === "string") {
+      if (!raw.trim()) return null;
+      if (!/^\d+$/.test(raw.trim())) return NaN;
+      raw = Number(raw);
+    }
+    return Number.isInteger(raw) && raw >= 1 && raw <= 65535 ? raw : NaN;
+  }
+
+  const isValidOptionalPort = (raw) => !Number.isNaN(parseOptionalPort(raw));
+
+  function pairing(url, apiKey, name = "") {
+    if (typeof url !== "string" || !/^https?:\/\/[^/]/i.test(url)
+        || /[\s\\?#]/.test(url) || /^https?:\/\/[^/]*@/i.test(url)
+        || typeof apiKey !== "string" || !apiKey.trim() || /[^\x20-\x7e]/.test(apiKey)
+        || typeof name !== "string") throw new TypeError("无效的配对信息");
+    const base = new URL(url);
+    return { url: base.href.replace(/\/+$/, ""), apiKey, name };
+  }
+
+  function buildPairingUri({ url, apiKey, name }) {
+    const data = pairing(url, apiKey, name);
+    return "relaxwol://pair?url=" + encodeURIComponent(data.url)
+      + "&key=" + encodeURIComponent(data.apiKey) + "&name=" + encodeURIComponent(data.name);
+  }
+
+  function parsePairingPayload(raw) {
+    if (typeof raw !== "string") return null;
+    try {
+      const text = raw.trim();
+      if (text.startsWith("{")) {
+        const data = JSON.parse(text);
+        return pairing(data.url, data.api_key ?? data.key, data.name);
+      }
+      if (!/^relaxwol:\/\/pair\?/i.test(text) || /[#\r\n\t]/.test(text)) return null;
+      decodeURIComponent(text); // URLSearchParams silently repairs malformed escapes.
+      const params = new URL(text).searchParams;
+      if (["url", "key", "name"].some((key) => params.getAll(key).length > 1)) return null;
+      return pairing(params.get("url"), params.get("key"), params.get("name") ?? "");
+    } catch {
+      return null;
+    }
+  }
+
+  function isValidCron(expr) {
+    if (typeof expr !== "string") return false;
+    const fields = expr.trim().split(/\s+/);
+    const ranges = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+    return fields.length === 5 && fields.every((field, i) => {
+      const [min, max] = ranges[i];
+      return field.split(",").every((item) => {
+        const match = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(item);
+        if (!match) return false;
+        const [, base, start, end, step] = match;
+        if (step && (!Number.isSafeInteger(+step) || +step < 1 || (base !== "*" && !end))) return false;
+        return base === "*" || (+start >= min && +start <= max && (!end || (+end >= +start && +end <= max)));
+      });
+    });
+  }
+
+  const validators = { normalizeMac, formatMacInput, isValidMac: (raw) => !!normalizeMac(raw), isValidIpv4, parsePort,
+    parseOptionalPort, isValidOptionalPort, buildPairingUri, parsePairingPayload, isValidCron };
   root.QuickWakeValidators = validators;
   if (typeof module !== "undefined") module.exports = validators;
 })(globalThis);

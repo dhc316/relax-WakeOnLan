@@ -181,6 +181,19 @@
                 value="9"
               />
             </label>
+
+            <label class="field-group field-probe-port">
+              <span class="field-label" data-i18n="labelProbePort">探测端口</span>
+              <input
+                id="input-probe-port"
+                class="field-input mono"
+                type="number"
+                min="1"
+                max="65535"
+                data-i18n-placeholder="probePortPlaceholder"
+                placeholder="自动"
+              />
+            </label>
           </div>
 
           <div class="card-footer">
@@ -281,6 +294,20 @@
 
             <div class="settings-divider"></div>
 
+            <div class="pairing-qr-block">
+              <div class="pairing-qr-frame" id="pairing-qr-box" aria-label="Pairing QR Code"></div>
+              <div class="pairing-qr-meta">
+                <div class="row-title" data-i18n="qrPairTitle">手机扫码一键配对</div>
+                <div class="row-desc" data-i18n="qrPairSub">使用系统相机扫码或复制配对链接到手机端导入，可修改为你的 FRP / 公网地址实时生成</div>
+                <div class="pairing-url-bar">
+                  <input id="pairing-url-input" class="field-input mono pairing-url-input" type="url" data-i18n-placeholder="qrUrlPlaceholder" placeholder="https://wol.example.com" />
+                  <button id="btn-copy-pairing" class="tag-btn is-accent" type="button" data-i18n="copyPairingBtn">复制配对链接</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-divider"></div>
+
             <div class="settings-row-actions">
               <button id="btn-rotate-key" class="text-link-btn" type="button" data-i18n="rotateKeyBtn">重置 API Key</button>
               <button id="btn-open-password-modal" class="text-link-btn" type="button" data-i18n="changePwBtn">修改登录密码</button>
@@ -296,9 +323,29 @@
 
           <div class="settings-card">
             <div id="settings-servers-list" class="settings-list"></div>
-            <button id="btn-add-server" class="card-add-row" type="button">
+            <div class="card-add-split">
+              <button id="btn-add-server" class="card-add-row" type="button">
+                <svg viewBox="0 0 24 24" class="glyph glyph-sm glyph-accent"><path d="M12 5V19M5 12H19"/></svg>
+                <span data-i18n="addRemoteServer">添加远程服务端</span>
+              </button>
+              <button id="btn-import-pairing" class="card-add-row is-subtle" type="button">
+                <svg viewBox="0 0 24 24" class="glyph glyph-sm glyph-accent"><path d="M4 12H20M14 6L20 12L14 18"/></svg>
+                <span data-i18n="importPairingBtn">导入配对链接</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 2.5: Scheduled Wake (Cron) -->
+        <section class="settings-group">
+          <h3 class="settings-group-title" data-i18n="scheduleGroupTitle">定时唤醒计划（Cron）</h3>
+          <p class="settings-group-sub" data-i18n="scheduleGroupSub">服务端按 5 段 Cron 表达式在局域网自动发送魔术包</p>
+
+          <div class="settings-card">
+            <div id="settings-schedules-list" class="settings-list"></div>
+            <button id="btn-add-schedule" class="card-add-row" type="button">
               <svg viewBox="0 0 24 24" class="glyph glyph-sm glyph-accent"><path d="M12 5V19M5 12H19"/></svg>
-              <span data-i18n="addRemoteServer">添加远程服务端</span>
+              <span data-i18n="addScheduleBtn">新建定时计划</span>
             </button>
           </div>
         </section>
@@ -426,6 +473,56 @@
     </div>
   </div>
 
+  <!-- Add Schedule Modal -->
+  <div id="schedule-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="schedule-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="schedule-modal-title" class="modal-title" data-i18n="modalScheduleTitle">新建定时唤醒计划</h3>
+        <button id="btn-close-schedule-modal" class="circle-mini" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" class="glyph glyph-sm"><path d="M6 6L18 18M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <form id="schedule-form" class="modal-form">
+        <label class="field-group">
+          <span class="field-label" data-i18n="modalScheduleDevice">从已保存设备填充（可选）</span>
+          <select id="schedule-device-select" class="field-input"></select>
+        </label>
+        <label class="field-group">
+          <span class="field-label" data-i18n="modalScheduleName">计划名称</span>
+          <input id="schedule-name-input" class="field-input" type="text" data-i18n-placeholder="modalScheduleNamePh" placeholder="例如：工作日早上开机" required />
+        </label>
+        <div class="settings-inline-grid" style="grid-template-columns:1fr 1fr;">
+          <label class="field-group">
+            <span class="field-label" data-i18n="labelMac">MAC 地址</span>
+            <input id="schedule-mac-input" class="field-input mono" type="text" placeholder="AA:BB:CC:DD:EE:FF" required />
+          </label>
+          <label class="field-group">
+            <span class="field-label" data-i18n="labelIp">目标 IP / 广播地址</span>
+            <input id="schedule-ip-input" class="field-input mono" type="text" placeholder="192.168.1.100" />
+          </label>
+        </div>
+        <div class="settings-inline-grid" style="grid-template-columns:1fr 100px;">
+          <label class="field-group">
+            <span class="field-label" data-i18n="modalScheduleCron">Cron 表达式（分 时 日 月 周）</span>
+            <input id="schedule-cron-input" class="field-input mono" type="text" placeholder="30 8 * * 1-5" value="30 8 * * 1-5" required />
+          </label>
+          <label class="field-group">
+            <span class="field-label" data-i18n="labelPort">UDP 端口</span>
+            <input id="schedule-port-input" class="field-input mono" type="number" min="1" max="65535" value="9" />
+          </label>
+        </div>
+        <div class="preset-chips">
+          <button class="tag-btn" type="button" data-cron-preset="30 8 * * 1-5" data-i18n="cronPresetWeekday">工作日 08:30</button>
+          <button class="tag-btn" type="button" data-cron-preset="0 9 * * *" data-i18n="cronPresetDaily">每天 09:00</button>
+          <button class="tag-btn" type="button" data-cron-preset="0 20 * * 5" data-i18n="cronPresetFriday">周五 20:00</button>
+        </div>
+        <div class="modal-actions">
+          <button class="pill-primary-full" type="submit" data-i18n="modalScheduleSave">保存计划</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Banner -->
   <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
 
@@ -433,6 +530,7 @@
   <script src="/i18n.js"></script>
   <!-- Core Logic (Implemented by Codex) -->
   <script src="/core/validators.js"></script>
+  <script src="/core/qr.js"></script>
   <script src="/core/api.js"></script>
   <script src="/core/store.js"></script>
   <!-- Pure Presentation & Interaction Layer (Antigravity) -->

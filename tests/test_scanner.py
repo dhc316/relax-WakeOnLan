@@ -39,13 +39,14 @@ fe80::dead:beef dev eth0 lladdr a0:22:33:44:55:66 REACHABLE
 class ScannerTests(unittest.IsolatedAsyncioTestCase):
     def test_windows(self):
         self.assertEqual(scanner.parse_windows_arp(WINDOWS), [
-            {"ip": "192.168.1.101", "mac": "AA:BB:CC:DD:EE:FF", "interface": "192.168.1.3"},
-            {"ip": "10.0.0.2", "mac": "00:11:22:33:44:55", "interface": "10.0.0.1"},
+            {"ip": "192.168.1.101", "mac": "AA:BB:CC:DD:EE:FF", "interface": "192.168.1.3", "arp_state": "arp_cache"},
+            {"ip": "10.0.0.2", "mac": "00:11:22:33:44:55", "interface": "10.0.0.1", "arp_state": "arp_cache"},
         ])
 
     def test_linux(self):
-        expected = [{"ip": "192.168.1.101", "mac": "AA:BB:CC:DD:EE:FF", "interface": "eth0"}]
-        self.assertEqual(scanner.parse_proc_arp(PROC), expected)
+        row = {"ip": "192.168.1.101", "mac": "AA:BB:CC:DD:EE:FF", "interface": "eth0"}
+        self.assertEqual(scanner.parse_proc_arp(PROC), [{**row, "arp_state": "arp_cache"}])
+        expected = [{**row, "arp_state": "stale"}]
         self.assertEqual(scanner.parse_ip_neigh(NEIGH), expected)
         with patch.object(scanner.Path, "read_text", side_effect=PermissionError), \
                 patch.object(scanner, "_command", return_value=NEIGH):

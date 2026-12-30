@@ -8,6 +8,8 @@ import org.json.JSONObject
 
 internal const val HISTORY_LIMIT = 100
 
+private val snapshotLock = Any()
+
 class LocalStorage internal constructor(
     private val read: () -> String?,
     private val write: (String) -> Unit
@@ -19,19 +21,28 @@ class LocalStorage internal constructor(
         { value -> prefs.edit().putString("state", value).apply() }
     )
 
-    // One snapshot keeps a profile change and its active ID atomic. Never cache LAN results or drafts.
-    fun save(state: AppUiState) {
+    private fun devices(items: List<SavedDevice>) = JSONArray(items.map {
+        it.fields().put("id", it.id).put("lastWokenAt", it.lastWokenAt).put("source", it.source)
+    })
+
+    // The activity, widget and tile use separate LocalStorage instances in the same process.
+    internal fun update(transform: (AppUiState) -> AppUiState): AppUiState = synchronized(snapshotLock) {
+        transform(load()).also(::save)
+    }
+
+    // Cache only the active profile's saved devices, never LAN results or drafts.
+    fun save(state: AppUiState) = synchronized(snapshotLock) {
         val settings = state.directSettings
         val json = JSONObject()
             .put("mode", state.mode.name)
             .put("activeServerId", state.activeServerId ?: JSONObject.NULL)
+            .put("pinnedWidgetDeviceId", state.pinnedWidgetDeviceId ?: JSONObject.NULL)
             .put("directSettings", JSONObject()
                 .put("defaultBroadcast", settings.defaultBroadcast)
                 .put("defaultPort", settings.defaultPort)
                 .put("repeatCount", settings.repeatCount))
-            .put("savedDevices", JSONArray(state.savedDevices.map {
-                it.fields().put("id", it.id).put("lastWokenAt", it.lastWokenAt).put("source", it.source)
-            }))
+            .put("savedDevices", devices(state.savedDevices))
+            .put("cachedServerDevices", devices(state.serverDevices))
             .put("servers", JSONArray(state.servers.map {
                 JSONObject().put("id", it.id).put("name", it.name).put("baseUrl", it.baseUrl)
                     .put("apiKey", it.apiKey).put("lastHostname", it.lastHostname)
@@ -60,10 +71,14 @@ class LocalStorage internal constructor(
         val mode = WakeMode.entries.find { it.name == json.optString("mode") } ?: WakeMode.DIRECT
         return AppUiState(
             mode = mode, activeServerId = json.textOrNull("activeServerId"), directSettings = direct,
+            pinnedWidgetDeviceId = json.textOrNull("pinnedWidgetDeviceId"),
             draftIp = if (mode == WakeMode.DIRECT) direct.defaultBroadcast else defaults.defaultBroadcast,
             draftPort = if (mode == WakeMode.DIRECT) direct.defaultPort.toString() else "9",
             savedDevices = json.records("savedDevices") {
                 it.device(it.optString("source", "local"), if (it.isNull("lastWokenAt")) null else it.getLong("lastWokenAt"))
+            },
+            serverDevices = json.records("cachedServerDevices") {
+                it.device("server", if (it.isNull("lastWokenAt")) null else it.getLong("lastWokenAt"))
             },
             servers = json.records("servers") {
                 ServerProfile(
@@ -81,6 +96,21 @@ class LocalStorage internal constructor(
                 )
             }.take(HISTORY_LIMIT)
         )
+    }
+
+    fun resolveQuickTarget(state: AppUiState = load()): QuickWakeTarget? {
+        val devices = state.savedDevices + state.serverDevices
+        val selected = devices.firstOrNull { it.id == state.pinnedWidgetDeviceId }
+            ?: devices.firstOrNull { it.favorite }
+            ?: devices.firstOrNull() ?: return null
+        if (selected.source != "server") return QuickWakeTarget(selected, WakeMode.DIRECT, null)
+        val server = state.activeServer
+        if (server == null) {
+            val local = state.savedDevices.filter { it.source != "server" }
+            val fallback = local.firstOrNull { it.favorite } ?: local.firstOrNull()
+            if (fallback != null) return QuickWakeTarget(fallback, WakeMode.DIRECT, null)
+        }
+        return QuickWakeTarget(selected, WakeMode.SERVER, server)
     }
 
     // A damaged record should not discard unrelated profiles or history.

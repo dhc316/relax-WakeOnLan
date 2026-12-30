@@ -12,6 +12,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.quickwake.app
+        CODE_SIGN_ENTITLEMENTS: QuickWake.entitlements
+        MARKETING_VERSION: "1.2.0"
+        CURRENT_PROJECT_VERSION: "3"
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.0"

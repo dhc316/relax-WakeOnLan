@@ -40,6 +40,7 @@ fun HomeScreen(
     onDraftMacChange: (String) -> Unit,
     onDraftIpChange: (String) -> Unit,
     onDraftPortChange: (String) -> Unit,
+    onDraftProbePortChange: (String) -> Unit = {},
     onSaveDraft: () -> Unit,
     onNewDraft: () -> Unit,
     onSelectDevice: (SavedDevice) -> Unit,
@@ -192,6 +193,7 @@ fun HomeScreen(
                 onDraftMacChange = onDraftMacChange,
                 onDraftIpChange = onDraftIpChange,
                 onDraftPortChange = onDraftPortChange,
+                onDraftProbePortChange = onDraftProbePortChange,
                 onSaveDraft = onSaveDraft,
                 onNewDraft = onNewDraft,
                 onOpenList = {
@@ -314,6 +316,7 @@ private fun TargetConfigCard(
     onDraftMacChange: (String) -> Unit,
     onDraftIpChange: (String) -> Unit,
     onDraftPortChange: (String) -> Unit,
+    onDraftProbePortChange: (String) -> Unit,
     onSaveDraft: () -> Unit,
     onNewDraft: () -> Unit,
     onOpenList: () -> Unit
@@ -371,7 +374,7 @@ private fun TargetConfigCard(
 
             Spacer(Modifier.height(10.dp))
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlatField(
                     label = s.labelIp,
                     value = state.draftIp,
@@ -387,7 +390,16 @@ private fun TargetConfigCard(
                     onValueChange = onDraftPortChange,
                     mono = true,
                     numeric = true,
-                    modifier = Modifier.width(86.dp)
+                    modifier = Modifier.width(68.dp)
+                )
+                FlatField(
+                    label = s.labelProbePort,
+                    value = state.draftProbePort,
+                    placeholder = s.probePortPh,
+                    onValueChange = onDraftProbePortChange,
+                    mono = true,
+                    numeric = true,
+                    modifier = Modifier.width(72.dp)
                 )
             }
 

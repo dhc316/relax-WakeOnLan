@@ -156,6 +156,97 @@ fun RenameDeviceDialog(
 }
 
 @Composable
+fun PairingImportDialog(
+    onDismiss: () -> Unit,
+    onImport: (String) -> Boolean
+) {
+    val s = LocalStrings.current
+    var raw by remember { mutableStateOf("") }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Ink.Card,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(s.dialogPairingTitle, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink.Title)
+                DialogInput(s.dialogPairingHint, raw, "relaxwol://pair?url=...&key=...", mono = true) { raw = it }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) { Text(s.dialogCancel, color = Ink.Muted) }
+                    Spacer(Modifier.width(8.dp))
+                    PrimaryPillButton(s.dialogConfirm, enabled = raw.isNotBlank()) {
+                        if (onImport(raw.trim())) onDismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AddScheduleDialog(
+    defaultName: String,
+    defaultMac: String,
+    defaultIp: String,
+    defaultPort: Int,
+    defaultDeviceId: String?,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, Int, String, String?) -> Unit
+) {
+    val s = LocalStrings.current
+    var name by remember { mutableStateOf(defaultName) }
+    var mac by remember { mutableStateOf(defaultMac) }
+    var ip by remember { mutableStateOf(defaultIp) }
+    var portText by remember { mutableStateOf(defaultPort.toString()) }
+    var cron by remember { mutableStateOf("30 8 * * 1-5") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = Ink.Card,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(s.dialogScheduleTitle, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink.Title)
+                DialogInput(s.dialogNameLabel, name, "Weekday 08:30") { name = it }
+                DialogInput(s.labelMac, mac, "AA:BB:CC:DD:EE:FF", mono = true) { mac = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        DialogInput(s.labelIp, ip, "192.168.1.100", mono = true) { ip = it }
+                    }
+                    Box(Modifier.width(76.dp)) {
+                        DialogInput(s.labelPort, portText, "9", mono = true) { portText = it }
+                    }
+                }
+                DialogInput(s.dialogCronLabel, cron, "30 8 * * 1-5", mono = true) { cron = it }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) { Text(s.dialogCancel, color = Ink.Muted) }
+                    Spacer(Modifier.width(8.dp))
+                    PrimaryPillButton(s.dialogSave, enabled = name.isNotBlank() && mac.isNotBlank() && cron.isNotBlank()) {
+                        onSave(name.trim(), mac.trim(), ip.trim(), portText.toIntOrNull() ?: 9, cron.trim(), defaultDeviceId)
+                        onDismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DialogInput(
     label: String,
     value: String,

@@ -109,10 +109,12 @@ struct HomeView: View {
 
                         FlatInputField(label: locale.text("MAC 地址", "MAC Address"), placeholder: "AA:BB:CC:DD:EE:FF", text: $vm.draftMac, mono: true)
 
-                        HStack(spacing: 10) {
+                        HStack(spacing: 8) {
                             FlatInputField(label: locale.text("目标 IP / 广播地址", "Target IP / Broadcast"), placeholder: "255.255.255.255", text: $vm.draftIp, mono: true)
                             FlatInputField(label: locale.text("端口", "Port"), placeholder: "9", text: $vm.draftPort, mono: true)
-                                .frame(width: 82)
+                                .frame(width: 66)
+                            FlatInputField(label: locale.text("探测", "Probe"), placeholder: locale.text("自动", "Auto"), text: $vm.draftProbePort, mono: true)
+                                .frame(width: 68)
                         }
 
                         HStack {

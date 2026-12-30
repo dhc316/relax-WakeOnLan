@@ -37,6 +37,7 @@
     }
 
     const devicePath = (id) => "/devices/" + encodeURIComponent(id);
+    const schedulePath = (id) => "/schedules/" + encodeURIComponent(id);
     return {
       health: () => request("/health"),
       setup: (password) => request("/auth/setup", "POST", { password }),
@@ -60,6 +61,11 @@
       createDevice: (payload) => request("/devices", "POST", payload),
       updateDevice: (id, payload) => request(devicePath(id), "PUT", payload),
       deleteDevice: (id) => request(devicePath(id), "DELETE"),
+      getSchedules: () => request("/schedules"),
+      createSchedule: (payload) => request("/schedules", "POST", payload),
+      updateSchedule: (id, payload) => request(schedulePath(id), "PUT", payload),
+      deleteSchedule: (id) => request(schedulePath(id), "DELETE"),
+      runSchedule: (id) => request(schedulePath(id) + "/run", "POST"),
       getLanDevices: (refresh = false) => request("/lan/devices?refresh=" + Boolean(refresh)),
       scanLan: () => request("/lan/scan", "POST"),
       getHistory: (limit = 50) => request("/history?limit=" + encodeURIComponent(limit)),

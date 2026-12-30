@@ -1,5 +1,6 @@
 package com.quickwake.app.ui
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -26,19 +27,42 @@ import com.quickwake.app.core.*
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private val pendingPairingUri = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        capturePairingIntent(intent)
         enableEdgeToEdge()
         setContent {
             QuickWakeTheme {
-                QuickWakeRoot()
+                QuickWakeRoot(
+                    pendingPairingUri = pendingPairingUri.value,
+                    onConsumePairingUri = { pendingPairingUri.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        capturePairingIntent(intent)
+    }
+
+    private fun capturePairingIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme.equals("relaxwol", ignoreCase = true) && data.host.equals("pair", ignoreCase = true)) {
+            pendingPairingUri.value = data.toString()
         }
     }
 }
 
 @Composable
-private fun QuickWakeRoot(vm: AppViewModel = viewModel()) {
+private fun QuickWakeRoot(
+    pendingPairingUri: String? = null,
+    onConsumePairingUri: () -> Unit = {},
+    vm: AppViewModel = viewModel()
+) {
     val context = LocalContext.current
     val state by vm.uiState.collectAsStateWithLifecycle()
     var language by remember { mutableStateOf(LanguagePrefs.load(context)) }
@@ -49,7 +73,16 @@ private fun QuickWakeRoot(vm: AppViewModel = viewModel()) {
     var showSettings by remember { mutableStateOf(false) }
     var editingServer by remember { mutableStateOf<ServerProfile?>(null) }
     var showServerDialog by remember { mutableStateOf(false) }
+    var showPairingDialog by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
     var renamingDevice by remember { mutableStateOf<SavedDevice?>(null) }
+
+    LaunchedEffect(pendingPairingUri) {
+        if (!pendingPairingUri.isNullOrBlank()) {
+            vm.importPairingPayload(pendingPairingUri)
+            onConsumePairingUri()
+        }
+    }
 
     LaunchedEffect(state.toastMessage) {
         if (state.toastMessage != null) {
@@ -82,12 +115,17 @@ private fun QuickWakeRoot(vm: AppViewModel = viewModel()) {
                         editingServer = null
                         showServerDialog = true
                     },
+                    onImportPairing = { showPairingDialog = true },
                     onEditServer = {
                         editingServer = it
                         showServerDialog = true
                     },
                     onSelectServer = { vm.selectServer(it) },
                     onDeleteServer = { vm.deleteServer(it) },
+                    onAddSchedule = { showScheduleDialog = true },
+                    onToggleSchedule = { id, enabled -> vm.toggleSchedule(id, enabled) },
+                    onDeleteSchedule = { id -> vm.deleteSchedule(id) },
+                    onRunSchedule = { id -> vm.runSchedule(id) },
                     onSaveDirectSettings = { b, p, r -> vm.updateDirectSettings(b, p, r) }
                 )
             } else {
@@ -103,6 +141,7 @@ private fun QuickWakeRoot(vm: AppViewModel = viewModel()) {
                     onDraftMacChange = { vm.updateDraftMac(it) },
                     onDraftIpChange = { vm.updateDraftIp(it) },
                     onDraftPortChange = { vm.updateDraftPort(it) },
+                    onDraftProbePortChange = { vm.updateDraftProbePort(it) },
                     onSaveDraft = { vm.saveCurrentDraft() },
                     onNewDraft = { vm.createNewBlankDraft() },
                     onSelectDevice = { vm.selectSavedDevice(it) },
@@ -133,6 +172,7 @@ private fun QuickWakeRoot(vm: AppViewModel = viewModel()) {
                     onClose = { showDrawer = false },
                     onNewDevice = { vm.createNewBlankDraft() },
                     onSelectSaved = { vm.selectSavedDevice(it) },
+                    onPinQuickAction = { vm.pinDeviceForQuickAction(it.id) },
                     onRenameSaved = { renamingDevice = it },
                     onDeleteSaved = { vm.deleteSavedDevice(it.id) },
                     onSelectOnline = { vm.selectOnlineDevice(it) },
@@ -150,6 +190,27 @@ private fun QuickWakeRoot(vm: AppViewModel = viewModel()) {
                     onDismiss = { showServerDialog = false },
                     onTest = { url, key, cb -> vm.testServer(url, key, cb) },
                     onSave = { id, name, url, key -> vm.upsertServer(id, name, url, key) }
+                )
+            }
+
+            if (showPairingDialog) {
+                PairingImportDialog(
+                    onDismiss = { showPairingDialog = false },
+                    onImport = { raw -> vm.importPairingPayload(raw) }
+                )
+            }
+
+            if (showScheduleDialog) {
+                AddScheduleDialog(
+                    defaultName = state.draftName,
+                    defaultMac = state.draftMac,
+                    defaultIp = state.draftIp,
+                    defaultPort = state.draftPort.toIntOrNull() ?: 9,
+                    defaultDeviceId = state.selectedDeviceId,
+                    onDismiss = { showScheduleDialog = false },
+                    onSave = { name, mac, ip, port, cron, devId ->
+                        vm.createSchedule(name, mac, ip, port, cron, devId)
+                    }
                 )
             }
 

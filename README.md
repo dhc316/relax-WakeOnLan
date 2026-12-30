@@ -14,6 +14,7 @@
 [![Android](https://img.shields.io/badge/Android-Jetpack%20Compose-5B8C83?style=flat-square)](#android-客户端)
 [![iOS](https://img.shields.io/badge/iOS-SwiftUI%20(未验证)-9D9BCC?style=flat-square)](#ios-客户端)
 [![i18n](https://img.shields.io/badge/Language-中文%20%2F%20English-526BC0?style=flat-square)](#核心功能亮点)
+[![License](https://img.shields.io/badge/License-MIT-5B8C83?style=flat-square)](LICENSE)
 
 </div>
 
@@ -104,30 +105,38 @@ flowchart LR
 ## 核心功能亮点
 
 - **全端中英双语**：WebUI、Windows 桌面端、Android 与 iOS 均支持跟随系统语言及界面内即时切换 **简体中文 / English**。
-- **唤醒后实时确认上线（免 Root TCP 探活）**：点击大按钮唤醒具有具体内网 IP 的主机后，服务端/客户端自动轮询探测主机是否真正开机上线，并在设备列表中显示实时在线状态绿点。
+- **手机扫码一键配对**：WebUI 设置页纯本地零依赖生成 `relaxwol://pair?...` 配对二维码（可自定义为 FRP / 公网域名实时刷新），手机系统相机扫码或复制粘贴 1 秒绑定远程服务端。
+- **Android 桌面小组件 & 下拉快捷开关**：支持在抽屉中将常用主力机固定到桌面 Widget 和系统通知栏 Quick Settings Tile，不打开 App 也能一键开机。
+- **服务端定时唤醒计划（Cron）**：内置纯标准库 5 段 Cron 调度器（如 `30 8 * * 1-5` 工作日自动开机），支持 WebUI / 移动端开关、手动触发与分钟级去重。
+- **唤醒后实时确认上线 + 自定义探测端口**：免 Root TCP 探活（支持为单台设备指定 `probe_port`，如 `3389` / `22` / `445`），唤醒后自动轮询确认开机上线，并在局域网扫描中明确区分 **已确认在线** 与 **ARP 缓存**。
 - **Windows 系统托盘后台常驻 + 开机自启**：Windows 桌面端关闭窗口默认最小化到右下角系统托盘继续提供 WebUI 与 FRP 中继服务，右键托盘菜单一键开关开机自启或彻底退出。
 - **多网卡精准广播（兼容 VPN / Clash / Docker / 非 `/24`）**：自动读取物理网卡真实子网掩码并逐网卡绑定发送魔术包，避免代理虚拟网卡吞掉广播包。
 - **简单安全的公网鉴权与防抢注**：首次无密码冷启动默认仅允许本机/局域网完成初始化（防公网抢注，可通过 `WOL_ALLOW_REMOTE_SETUP=true` 或 `WOL_PASSWORD` 控制）、HMAC-SHA256 会话令牌、`qw_` 永久 API Key（重置即撤销旧密钥会话）、登录防爆破限流与可信代理边界（`WOL_TRUSTED_PROXIES`）。
-- **局域网在线设备扫描**：服务端读取跨平台 ARP 表（Windows `arp -a` / Linux `/proc/net/arp` & `ip neigh`）并支持主动探测，手机在外也能查看内网在线设备列表。
 - **设备保存、重命名与历史记录**：完整管理常用电脑与唤醒历史，支持一键重试。
 
 ---
 
 ## 快速部署指南
 
-### Docker 部署（推荐 NAS / 软路由）
+### Docker 部署（推荐 NAS / 软路由，支持 `amd64` & `arm64`）
 
 在 NAS、软路由或 Linux 主机使用 `host` 网络启动（确保局域网广播与 ARP 发现正常生效）：
 
 ```bash
+# 方式一：直接拉取 GHCR 多架构镜像（支持 x86_64 与 ARM64 软路由/树莓派/NAS）
+docker run -d --name relax-wakeonlan \
+  --network host --restart unless-stopped \
+  -v relax_wol_data:/data \
+  -e WOL_PASSWORD="your-strong-password" \
+  ghcr.io/dhc316/relax-wakeonlan:latest
+
+# 方式二：源码本地构建启动
 git clone https://github.com/dhc316/relax-WakeOnLan.git
 cd relax-WakeOnLan/deploy
-
-# 可选：通过环境变量预设密码（不设则首次打开 WebUI 时引导设置）
 WOL_PASSWORD="your-strong-password" docker compose up -d --build
 ```
 
-浏览器打开 `http://<NAS或软路由IP>:8787`，在「设置」页复制 **API Key** 填入手机端即可。
+浏览器打开 `http://<NAS或软路由IP>:8787`，在「设置」页扫码或复制 **配对链接 / API Key** 导入手机端即可。
 
 ### Linux 服务端
 
@@ -164,32 +173,59 @@ remotePort = 18787
 ### Android 客户端
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File deploy/build-android.ps1 -Tasks testDebugUnitTest,assembleDebug
+# 运行单元测试并构建 R8 压缩版 Release APK（配置 KEYSTORE_PATH 等环境变量可自动使用正式签名）
+powershell -ExecutionPolicy Bypass -File deploy/build-android.ps1 -Tasks testDebugUnitTest,assembleRelease,--no-daemon
 ```
 
-产物位于 `android/app/build/outputs/apk/debug/app-debug.apk`。
+产物位于 `android/app/build/outputs/apk/release/app-release.apk`。
 
 ### iOS 客户端
 
 > ⚠️ 开发者没有 iOS / macOS 设备，以下工程尚未实机编译验证，欢迎有条件的开发者测试反馈。
 
-源码位于 `ios/QuickWake/`，可在 macOS 上安装 XcodeGen 后执行 `xcodegen generate` 生成 Xcode 项目。
+源码位于 `ios/QuickWake/`（已内置 `QuickWake.entitlements` 多播权限与 `relaxwol://` URL Scheme），可在 macOS 上安装 XcodeGen 后执行 `xcodegen generate` 生成 Xcode 项目。
+
+---
+
+## 常见问题与 WoL 排障手册
+
+<details>
+<summary><b>点此展开：发送了魔术包但电脑没有开机？逐项自查清单</b></summary>
+
+1. **BIOS 设置（最常见原因）**
+   - 进入主板 BIOS，开启 **Wake on LAN / Wake on PCI-E / Resume by PCI-E Device**。
+   - **关闭 ErP / Deep Sleep（深度节能）**：开启 ErP 后主板关机时会彻底切断网卡供电，导致无法响应魔术包。
+2. **Windows 快速启动 & 网卡电源管理**
+   - 打开「控制面板 → 电源选项 → 选择电源按钮的功能」，**取消勾选「启用快速启动」**（快速启动进入 S4 休眠状态，部分主板/网卡在此状态下不响应 WoL）。
+   - 打开「设备管理器 → 网络适配器 → 你的有线网卡 → 属性」：
+     - **高级** 选项卡：开启「魔术封包唤醒（Wake on Magic Packet）」与「关机网络唤醒（Shutdown Wake-On-Lan）」。
+     - **电源管理** 选项卡：勾选「允许此设备唤醒计算机」及「只允许幻数据包唤醒计算机」。
+3. **网线连接与交换机 / 路由器**
+   - 绝大多数台式机/笔记本仅**有线网口（RJ45）**支持关机 WoL，无线 Wi-Fi 通常不支持。
+   - 关机后观察电脑网口指示灯是否仍亮起或微闪；若彻底熄灭，说明主板未给网卡待机供电（请回查第 1、2 项）。
+4. **Docker 部署网络模式**
+   - Docker 服务端务必使用 `network_mode: host`；默认 bridge 网络无法向物理局域网发送二层广播包。
+5. **开机成功但「检测在线」未变绿？**
+   - 确认设备填写了具体的局域网单播 IP（而非 `255.255.255.255`），若目标机防火墙拦截默认探测端口，可在设备卡片的「探测端口」填入该机开放的端口（如 `3389`、`22`、`80` 等）。
+
+</details>
 
 ---
 
 ## 测试验证
 
 ```bash
-# Python 服务端 + Windows 桌面端单测（34 tests）
+# Python 服务端 + Windows 桌面端单测（64 tests）
 python -m unittest discover -s tests -p "test_*.py" -v
 
-# WebUI 核心逻辑测试（14 tests）
+# WebUI 核心逻辑 + 二维码测试（30 tests）
 node --test tests/test_web_core.mjs
 ```
 
 ---
 
-## 反馈与支持
+## 开源协议与支持
 
+- 本项目基于 [MIT License](LICENSE) 开源。
 - 遇到任何 Bug、功能建议或 iOS 测试反馈，欢迎随时提交 [GitHub Issue](https://github.com/dhc316/relax-WakeOnLan/issues) 或 Pull Request！
 - 如果 **Relax WakeOnLan** 让你的远程开机更省心，**非常感谢点一颗 Star ⭐ 支持！**

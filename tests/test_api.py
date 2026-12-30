@@ -55,7 +55,7 @@ class ApiTests(unittest.TestCase):
             self.assertTrue(health["auth_required"])
             self.assertEqual(health["app"], "Relax WakeOnLan")
             self.assertEqual(health["status"], "ok")
-            self.assertEqual(health["version"], "1.1.0")
+            self.assertEqual(health["version"], "1.2.0")
             self.assertEqual(health["port"], 8787)
             self.assertEqual(health["lan_ips"], ["192.168.1.8"])
             self.assert_error(client.get("/api/server/info"), 401, "UNAUTHORIZED")
@@ -82,7 +82,7 @@ class ApiTests(unittest.TestCase):
         UUID(device["id"])
         datetime.fromisoformat(device["created_at"])
         self.assertEqual(device, {**DEVICE, "id": device["id"], "mac": MAC, "port": 9,
-                                  "note": "", "favorite": False, "last_woken_at": None,
+                                  "probe_port": None, "note": "", "favorite": False, "last_woken_at": None,
                                   "created_at": device["created_at"], "updated_at": device["created_at"]})
         url = "/api/devices/" + device["id"]
         updated = self.client.put(url, json={"name": "new", "favorite": True, "port": 7}).json()["device"]
@@ -177,9 +177,10 @@ class ApiTests(unittest.TestCase):
             "default_broadcast": "", "default_repeat": 1, "default_port": 7,
         }), 422, "INVALID_IP")
 
+    @patch("server.probe.probe_host", return_value={"online": True})
     @patch("server.scanner.read_neighbors")
     @patch("server.scanner._refresh")
-    def test_lan(self, refresh, read):
+    def test_lan(self, refresh, read, probe_host):
         read.return_value = [{"ip": DEVICE["ip"], "mac": MAC, "interface": "eth0"}]
         saved = self.add_device()
         data = self.client.get("/api/lan/devices").json()
@@ -188,9 +189,13 @@ class ApiTests(unittest.TestCase):
         row = data["devices"][0]
         self.assertEqual(row["saved_device_id"], saved["id"])
         self.assertEqual(row["mac"], MAC)
+        self.assertEqual(row["reachability"], "arp_cache")
+        probe_host.assert_not_awaited()
         self.assertIsNone(data["warning"])
         self.assertEqual(self.client.get("/api/lan/devices?refresh=true").status_code, 200)
-        self.assertEqual(self.client.post("/api/lan/scan").status_code, 200)
+        scanned = self.client.post("/api/lan/scan")
+        self.assertEqual(scanned.status_code, 200)
+        self.assertEqual(scanned.json()["devices"][0]["reachability"], "confirmed")
         self.assertEqual(refresh.await_count, 2)
 
     def test_settings_and_restart(self):

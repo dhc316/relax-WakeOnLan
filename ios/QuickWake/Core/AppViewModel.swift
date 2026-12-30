@@ -14,6 +14,8 @@ final class AppViewModel: ObservableObject {
     }
     @Published var draftIp = ""
     @Published var draftPort = ""
+    @Published var draftProbePort = ""
+    @Published private(set) var schedules: [WakeSchedule] = []
     @Published private(set) var savedDevices: [SavedDevice] = []
     @Published private(set) var serverDevices: [SavedDevice] = []
     @Published private(set) var onlineLanDevices: [OnlineLanDevice] = []
@@ -38,6 +40,7 @@ final class AppViewModel: ObservableObject {
     private let api: ServerApiClient
     private let wol = WolSender()
     private var refreshTask: Task<Void, Never>?
+    private var scheduleRefresh: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var resetTask: Task<Void, Never>?
     private var probeTask: Task<Void, Never>?
@@ -106,6 +109,7 @@ final class AppViewModel: ObservableObject {
         draftMac = ""
         draftIp = settings.defaultBroadcast
         draftPort = String(settings.defaultPort)
+        draftProbePort = ""
     }
 
     func selectSavedDevice(_ device: SavedDevice) {
@@ -117,6 +121,7 @@ final class AppViewModel: ObservableObject {
         draftMac = device.mac
         draftIp = device.ip
         draftPort = String(device.port)
+        draftProbePort = device.probePort.map { String($0) } ?? ""
     }
 
     func selectOnlineDevice(_ device: OnlineLanDevice) {
@@ -128,6 +133,7 @@ final class AppViewModel: ObservableObject {
         draftMac = device.mac
         draftIp = device.ip
         draftPort = String(saved?.port ?? 9)
+        draftProbePort = saved?.probePort.map { String($0) } ?? ""
     }
 
     private func target(name: String, mac: String, ip: String, port: Int, mode: WakeMode) throws -> SavedDevice {
@@ -141,19 +147,27 @@ final class AppViewModel: ObservableObject {
                            port: port, source: mode == .direct ? "local" : "server")
     }
 
-    private var draft: (String?, String, String, String, String) {
-        (selectedDeviceId, draftName, draftMac, draftIp, draftPort)
+    private var draft: (String?, String, String, String, String, String) {
+        (selectedDeviceId, draftName, draftMac, draftIp, draftPort, draftProbePort)
     }
 
     func saveCurrentDraft() {
         do {
             var device = try target(name: draftName, mac: draftMac, ip: draftIp, port: Int(draftPort) ?? 0, mode: mode)
+            let probe = draftProbePort.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !probe.isEmpty {
+                guard let port = Int(probe), (1...65535).contains(port) else {
+                    throw WakeError("探测端口范围为 1–65535")
+                }
+                device.probePort = port
+            }
             let list = mode == .direct ? savedDevices : serverDevices
             if let existing = list.first(where: { $0.id == selectedDeviceId }) ?? list.first(where: { $0.mac == device.mac }) {
                 device.id = existing.id
                 device.note = existing.note
                 device.favorite = existing.favorite
                 device.lastWokenAt = existing.lastWokenAt
+                if selectedDeviceId == nil && probe.isEmpty { device.probePort = existing.probePort }
             }
             save(device, selecting: true)
         } catch { toast(error.localizedDescription) }
@@ -264,7 +278,8 @@ final class AppViewModel: ObservableObject {
         do { device = try target(name: name, mac: mac, ip: ip, port: port, mode: route) }
         catch { return finishWake(false, error.localizedDescription) }
         guard route == .direct || server != nil else { return finishWake(false, "请先配置服务端") }
-        let remoteId = serverDevices.first { $0.id == deviceId && MacUtils.normalize($0.mac) == device.mac }?.id
+        let remote = serverDevices.first { $0.id == deviceId && MacUtils.normalize($0.mac) == device.mac }
+        let remoteId = remote?.id
         let count = directSettings.repeatCount
         wakeState = .sending
         wakeStatusText = "正在发送唤醒信号"
@@ -293,7 +308,8 @@ final class AppViewModel: ObservableObject {
             }
             persist()
             if success, let server, Self.isUnicastIp(device.ip) {
-                startPostWakeProbe(server: server, ip: device.ip, deviceId: remoteId, initialMessage: message)
+                startPostWakeProbe(server: server, ip: device.ip, deviceId: remoteId,
+                                   probePort: remote?.probePort, initialMessage: message)
             } else {
                 finishWake(success, message)
             }
@@ -311,7 +327,8 @@ final class AppViewModel: ObservableObject {
         return last != 0 && last != 255
     }
 
-    private func startPostWakeProbe(server: ServerProfile, ip: String, deviceId: String?, initialMessage: String) {
+    private func startPostWakeProbe(server: ServerProfile, ip: String, deviceId: String?,
+                                    probePort: Int?, initialMessage: String) {
         probeTask?.cancel()
         wakeState = .success
         isWaitingOnline = true
@@ -323,7 +340,7 @@ final class AppViewModel: ObservableObject {
                 if attempt == 0 {
                     wakeStatusText = "魔术包已发送，正在等待主机上线..."
                 }
-                let online = (try? await api.probeHost(server: server, ip: ip)) ?? false
+                let online = (try? await api.probeHost(server: server, ip: ip, probePort: probePort)) ?? false
                 guard !Task.isCancelled else { return }
                 if online {
                     if let deviceId { deviceStatuses[deviceId] = true }
@@ -376,6 +393,21 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    @discardableResult
+    func importPairingPayload(_ raw: String) -> Bool {
+        do {
+            let payload = try PairingPayload.parse(raw)
+            let existing = servers.first { $0.baseUrl == payload.baseUrl && $0.apiKey == payload.apiKey }
+            guard upsertServer(id: existing?.id, name: payload.name,
+                               baseUrl: payload.baseUrl, apiKey: payload.apiKey) else { return false }
+            if mode != .server { setMode(.server) }
+            return true
+        } catch {
+            toast(error.localizedDescription)
+            return false
+        }
+    }
+
     func deleteServer(_ id: String) {
         servers.removeAll { $0.id == id }
         if activeServerId == id { activate(servers.first?.id) }
@@ -389,6 +421,8 @@ final class AppViewModel: ObservableObject {
     @discardableResult
     private func activate(_ id: String?) -> Bool {
         refreshTask?.cancel()
+        scheduleRefresh?.cancel()
+        schedules = []
         activeServerId = id
         if let owner = draftServer, owner.id != id || owner.baseUrl != activeServer?.baseUrl {
             createNewBlankDraft()
@@ -429,8 +463,55 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    // A pre-1.2 server may not implement schedules. Keep device refresh independent.
+    private func refreshSchedules(_ server: ServerProfile) {
+        scheduleRefresh?.cancel()
+        scheduleRefresh = Task {
+            guard let list = try? await api.fetchSchedules(server: server),
+                  !Task.isCancelled, isCurrent(server) else { return }
+            schedules = list
+        }
+    }
+
+    private func changeSchedule(_ action: @escaping (ServerProfile) async throws -> Void) {
+        guard let server = activeServer else { return toast("请先配置服务端") }
+        Task {
+            do { try await action(server) }
+            catch { if isCurrent(server) { toast(error.localizedDescription) } }
+            if isCurrent(server) { refreshSchedules(server) }
+        }
+    }
+
+    func createSchedule(name: String, device: SavedDevice, cron: String, enabled: Bool = true) {
+        let schedule = WakeSchedule(name: name, deviceId: device.source == "server" ? device.id : nil,
+                                    mac: device.mac, ip: device.ip, port: device.port, cron: cron, enabled: enabled)
+        changeSchedule { [api] server in
+            _ = try await api.createSchedule(server: server, schedule: schedule)
+        }
+    }
+
+    func toggleSchedule(_ id: String) {
+        guard let schedule = schedules.first(where: { $0.id == id }) else { return }
+        changeSchedule { [api] server in
+            _ = try await api.updateSchedule(server: server, scheduleId: id, enabled: !schedule.enabled)
+        }
+    }
+
+    func deleteSchedule(_ id: String) {
+        changeSchedule { [api] server in
+            try await api.deleteSchedule(server: server, scheduleId: id)
+        }
+    }
+
+    func runSchedule(_ id: String) {
+        changeSchedule { [api] server in
+            _ = try await api.runSchedule(server: server, scheduleId: id)
+        }
+    }
+
     func refreshServerData(scanLan: Bool = false) {
         guard let server = activeServer else { return toast("请先配置服务端") }
+        refreshSchedules(server)
         refreshTask?.cancel()
         isRefreshingServer = true
         isScanningLan = scanLan

@@ -23,12 +23,14 @@ internal fun <T> JSONArray.objects(read: (JSONObject) -> T): List<T> =
 internal fun SavedDevice.fields() = JSONObject()
     .put("name", name).put("mac", mac).put("ip", ip).put("port", port)
     .put("note", note).put("favorite", favorite)
+    .put("probe_port", probePort ?: JSONObject.NULL)
 
 internal fun JSONObject.device(source: String, lastWokenAt: Long?) = SavedDevice(
     id = getString("id"), name = getString("name"), mac = getString("mac"),
     ip = textOrNull("ip").orEmpty(), port = optInt("port", 9),
     note = textOrNull("note").orEmpty(), favorite = optBoolean("favorite", false),
-    lastWokenAt = lastWokenAt, source = source
+    lastWokenAt = lastWokenAt, source = source,
+    probePort = if (isNull("probe_port")) null else optInt("probe_port").takeIf { it in 1..65535 }
 )
 
 internal fun normalizeBaseUrl(raw: String): String {
@@ -71,7 +73,10 @@ class ServerApiClient(client: OkHttpClient = OkHttpClient()) {
             .header("Authorization", "Bearer $key")
             .method(method, body?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        return http.newCall(req).execute().use { response ->
+        val call = http.newCall(req)
+        // A widget broadcast must also finish when a relay stalls across connection/read phases.
+        if (path == "wake" && call.timeout().timeoutNanos() == 0L) call.timeout().timeout(8, TimeUnit.SECONDS)
+        return call.execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val error = try { JSONObject(raw).optJSONObject("error") } catch (_: JSONException) { null }
@@ -129,10 +134,54 @@ class ServerApiClient(client: OkHttpClient = OkHttpClient()) {
             OnlineLanDevice(
                 ip = it.getString("ip"), mac = it.getString("mac"),
                 hostname = it.textOrNull("hostname").orEmpty(), online = it.optBoolean("online", true),
-                lastSeen = it.textOrNull("last_seen").orEmpty(), savedDeviceId = it.textOrNull("saved_device_id")
+                lastSeen = it.textOrNull("last_seen").orEmpty(), savedDeviceId = it.textOrNull("saved_device_id"),
+                reachability = it.optString("reachability", "arp_cache"),
+                arpState = it.optString("arp_state", "arp_cache")
             )
         }
         LanResult(devices, response.textOrNull("warning"))
+    }
+
+    private fun schedulePath(id: String): String {
+        require(id.matches(Regex("[A-Za-z0-9_-]+"))) { "计划 ID 无效" }
+        return "schedules/$id"
+    }
+
+    private fun schedule(json: JSONObject) = WakeSchedule(
+        id = json.getString("id"), name = json.getString("name"), deviceId = json.textOrNull("device_id"),
+        mac = json.getString("mac"), ip = json.getString("ip"), port = json.getInt("port"),
+        cron = json.getString("cron"), enabled = json.getBoolean("enabled"),
+        nextRunAt = json.textOrNull("next_run_at"), lastRunAt = json.textOrNull("last_run_at"),
+        lastStatus = json.textOrNull("last_status"), lastMessage = json.textOrNull("last_message")
+    )
+
+    suspend fun fetchSchedules(server: ServerProfile): Result<List<WakeSchedule>> = request {
+        server.call("schedules").getJSONArray("schedules").objects(::schedule)
+    }
+
+    suspend fun createSchedule(
+        server: ServerProfile, name: String, mac: String, ip: String, port: Int, cron: String,
+        deviceId: String? = null, enabled: Boolean = true
+    ): Result<WakeSchedule> = request {
+        val body = JSONObject().put("name", name).put("mac", mac).put("ip", ip).put("port", port)
+            .put("cron", cron).put("device_id", deviceId ?: JSONObject.NULL).put("enabled", enabled)
+        schedule(server.call("schedules", "POST", body).getJSONObject("schedule"))
+    }
+
+    suspend fun updateSchedule(
+        server: ServerProfile, scheduleId: String, patch: JSONObject
+    ): Result<WakeSchedule> = request {
+        schedule(server.call(schedulePath(scheduleId), "PUT", patch).getJSONObject("schedule"))
+    }
+
+    suspend fun deleteSchedule(server: ServerProfile, scheduleId: String): Result<Unit> = request {
+        check(server.call(schedulePath(scheduleId), "DELETE").getBoolean("deleted")) { "删除计划失败" }
+    }
+
+    suspend fun runSchedule(server: ServerProfile, scheduleId: String): Result<WakeSchedule> = request {
+        val response = server.call(schedulePath(scheduleId) + "/run", "POST", JSONObject())
+        check(response.getBoolean("ok")) { "执行计划失败" }
+        schedule(response.getJSONObject("schedule"))
     }
 
     suspend fun fetchHistory(server: ServerProfile): Result<List<WakeHistoryItem>> = request {

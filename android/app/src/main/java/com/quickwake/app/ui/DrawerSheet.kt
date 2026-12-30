@@ -33,6 +33,7 @@ fun DrawerSheet(
     onClose: () -> Unit,
     onNewDevice: () -> Unit,
     onSelectSaved: (SavedDevice) -> Unit,
+    onPinQuickAction: (SavedDevice) -> Unit = {},
     onRenameSaved: (SavedDevice) -> Unit,
     onDeleteSaved: (SavedDevice) -> Unit,
     onSelectOnline: (OnlineLanDevice) -> Unit,
@@ -230,14 +231,23 @@ fun DrawerSheet(
                                             Spacer(Modifier.width(10.dp))
                                         }
                                         Column(Modifier.weight(1f)) {
-                                            Text(
-                                                text = dev.name.ifBlank { s.unnamedDevice },
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Ink.Dark,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = dev.name.ifBlank { s.unnamedDevice },
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Ink.Dark,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (dev.id == state.pinnedWidgetDeviceId) {
+                                                    TinyTag(s.pinnedTag, Ink.Blue)
+                                                }
+                                            }
                                             Spacer(Modifier.height(2.dp))
                                             Text(
                                                 text = "${dev.mac} · ${dev.ip}",
@@ -248,11 +258,19 @@ fun DrawerSheet(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        IconButton(onClick = { onRenameSaved(dev) }, modifier = Modifier.size(34.dp)) {
-                                            Glyph("edit", modifier = Modifier.size(17.dp), tint = Ink.Muted)
+                                        IconButton(onClick = { onPinQuickAction(dev) }, modifier = Modifier.size(32.dp)) {
+                                            Glyph(
+                                                "power",
+                                                modifier = Modifier.size(16.dp),
+                                                tint = if (dev.id == state.pinnedWidgetDeviceId) Ink.Blue else Ink.Muted,
+                                                description = s.pinWidgetDesc
+                                            )
                                         }
-                                        IconButton(onClick = { onDeleteSaved(dev) }, modifier = Modifier.size(34.dp)) {
-                                            Glyph("trash", modifier = Modifier.size(17.dp), tint = Ink.Muted)
+                                        IconButton(onClick = { onRenameSaved(dev) }, modifier = Modifier.size(32.dp)) {
+                                            Glyph("edit", modifier = Modifier.size(16.dp), tint = Ink.Muted)
+                                        }
+                                        IconButton(onClick = { onDeleteSaved(dev) }, modifier = Modifier.size(32.dp)) {
+                                            Glyph("trash", modifier = Modifier.size(16.dp), tint = Ink.Muted)
                                         }
                                     }
                                 }
@@ -303,14 +321,30 @@ fun DrawerSheet(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(Modifier.weight(1f)) {
-                                                Text(dev.name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(dev.name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Ink.Dark)
+                                                    if (dev.id == state.pinnedWidgetDeviceId) {
+                                                        TinyTag(s.pinnedTag, Ink.Blue)
+                                                    }
+                                                }
                                                 Text("${dev.mac} · ${dev.ip}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = Ink.Muted)
                                             }
-                                            IconButton(onClick = { onRenameSaved(dev) }, modifier = Modifier.size(32.dp)) {
-                                                Glyph("edit", modifier = Modifier.size(16.dp), tint = Ink.Muted)
+                                            IconButton(onClick = { onPinQuickAction(dev) }, modifier = Modifier.size(30.dp)) {
+                                                Glyph(
+                                                    "power",
+                                                    modifier = Modifier.size(15.dp),
+                                                    tint = if (dev.id == state.pinnedWidgetDeviceId) Ink.Blue else Ink.Muted,
+                                                    description = s.pinWidgetDesc
+                                                )
                                             }
-                                            IconButton(onClick = { onDeleteSaved(dev) }, modifier = Modifier.size(32.dp)) {
-                                                Glyph("trash", modifier = Modifier.size(16.dp), tint = Ink.Muted)
+                                            IconButton(onClick = { onRenameSaved(dev) }, modifier = Modifier.size(30.dp)) {
+                                                Glyph("edit", modifier = Modifier.size(15.dp), tint = Ink.Muted)
+                                            }
+                                            IconButton(onClick = { onDeleteSaved(dev) }, modifier = Modifier.size(30.dp)) {
+                                                Glyph("trash", modifier = Modifier.size(15.dp), tint = Ink.Muted)
                                             }
                                         }
                                     }
@@ -334,22 +368,33 @@ fun DrawerSheet(
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            val confirmed = lan.reachability == "confirmed"
                                             Box(
                                                 Modifier
                                                     .size(8.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (lan.online) Ink.Green else Ink.Muted)
+                                                    .background(if (confirmed) Ink.Green else Ink.Muted.copy(alpha = 0.5f))
                                             )
                                             Spacer(Modifier.width(10.dp))
                                             Column(Modifier.weight(1f)) {
-                                                Text(
-                                                    lan.hostname.ifBlank { lan.ip },
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Ink.Dark,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        lan.hostname.ifBlank { lan.ip },
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Ink.Dark,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    TinyTag(
+                                                        if (confirmed) s.badgeConfirmed else s.badgeArpCache,
+                                                        if (confirmed) Ink.Green else Ink.Muted
+                                                    )
+                                                }
                                                 Text("${lan.ip} · ${lan.mac}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = Ink.Muted)
                                             }
                                             IconButton(onClick = { onWakeOnline(lan) }, modifier = Modifier.size(34.dp)) {

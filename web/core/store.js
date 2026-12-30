@@ -2,7 +2,8 @@
   "use strict";
 
   const commonJS = typeof module !== "undefined";
-  const { normalizeMac, isValidIpv4, parsePort } = commonJS ? require("./validators.js") : root.QuickWakeValidators;
+  const { normalizeMac, isValidIpv4, parsePort, parseOptionalPort, isValidOptionalPort, parsePairingPayload, isValidCron }
+    = commonJS ? require("./validators.js") : root.QuickWakeValidators;
   const createApiClient = commonJS ? require("./api.js") : root.QuickWakeApi;
   const TOKEN = "qw_session_token";
   const SERVERS = "qw_remote_servers";
@@ -18,12 +19,13 @@
   }
 
   function blankDraft(port) {
-    return { selectedDeviceId: null, draftName: "", draftMac: "", draftIp: "", draftPort: port, draftNote: "" };
+    return { selectedDeviceId: null, draftName: "", draftMac: "", draftIp: "", draftPort: port,
+      draftProbePort: "", draftNote: "" };
   }
 
   function emptyTarget(port) {
     return {
-      ...blankDraft(port), savedDevices: [], lanDevices: [], history: [], lanWarning: null,
+      ...blankDraft(port), savedDevices: [], lanDevices: [], history: [], schedules: [], lanWarning: null,
       deviceStatuses: {}, checkingStatuses: false, wakeProbeState: "idle",
       wakeStatus: "idle", wakeMessage: "", scanningLan: false, loading: false, toast: null,
     };
@@ -236,6 +238,12 @@
         const wakes = pendingDeviceWakes = [];
         // Do not overwrite edits, a wake, or an explicit scan completed during this refresh.
         jobs.push(
+          perform(current, (api) => api.getSchedules().catch((error) => {
+            if (error.status === 404) return { schedules: [] };
+            throw error;
+          }), ({ schedules }) => {
+            if (state.schedules === before.schedules) patch({ schedules });
+          }),
           perform(current, (api) => api.getDevices(), ({ devices }) => {
             if (pendingDeviceWakes === wakes) patch({ savedDevices: wakes.reduce(markWoken, devices) });
           }).finally(() => {
@@ -295,22 +303,57 @@
       });
     }
 
-    function setDraft({ name, mac, ip, port, note, selectedDeviceId }) {
+    function saveSchedule(id, payload) {
+      return perform(target, (api) => {
+        if ((id == null || "cron" in payload) && !isValidCron(payload.cron)) {
+          throw new Error("请输入有效的五段 Cron 表达式");
+        }
+        return id == null ? api.createSchedule(payload) : api.updateSchedule(id, payload);
+      }, ({ schedule }) => {
+        mergeSchedule(schedule);
+        toast("定时任务已保存");
+        return schedule;
+      }, null);
+    }
+    function mergeSchedule(schedule) {
+      const schedules = state.schedules.slice();
+      const index = schedules.findIndex((s) => s.id === schedule.id);
+      if (index < 0) schedules.unshift(schedule);
+      else schedules[index] = schedule;
+      patch({ schedules });
+    }
+    function deleteSchedule(id) {
+      return perform(target, (api) => api.deleteSchedule(id), () => {
+        patch({ schedules: state.schedules.filter((s) => s.id !== id) });
+        toast("定时任务已删除");
+        return true;
+      }, false);
+    }
+    function runSchedule(id) {
+      return perform(target, (api) => api.runSchedule(id), (result) => {
+        mergeSchedule(result.schedule);
+        toast(result.schedule.last_message || "定时任务已执行", result.ok ? "success" : "error");
+        return result;
+      }, null);
+    }
+
+    function setDraft({ name, mac, ip, port, probePort, note, selectedDeviceId }) {
       patch({
         draftName: name ?? state.draftName, draftMac: mac ?? state.draftMac,
         draftIp: ip ?? state.draftIp, draftNote: note ?? state.draftNote,
         draftPort: port === undefined ? state.draftPort : parsePort(port, defaultPort()),
+        draftProbePort: probePort === undefined ? state.draftProbePort : String(probePort ?? ""),
         selectedDeviceId: selectedDeviceId === undefined ? state.selectedDeviceId : selectedDeviceId,
       });
     }
     function currentDevice() {
       return { id: state.selectedDeviceId, name: state.draftName, mac: state.draftMac,
-        ip: state.draftIp, port: state.draftPort, note: state.draftNote };
+        ip: state.draftIp, port: state.draftPort, probePort: state.draftProbePort, note: state.draftNote };
     }
     function selectDevice(device) {
       setDraft({ selectedDeviceId: device.id ?? null, name: device.name || "",
         mac: normalizeMac(device.mac), ip: device.ip || "", port: device.port ?? defaultPort(),
-        note: device.note || "" });
+        probePort: device.probe_port ?? "", note: device.note || "" });
     }
     function selectLanDevice(device) {
       const mac = normalizeMac(device.mac);
@@ -337,7 +380,8 @@
       if (pendingSave) return pendingSave;
       const draft = currentDevice();
       const save = perform(target, (api) => {
-        const payload = { ...validatedDevice(draft), note: draft.note };
+        if (!isValidOptionalPort(draft.probePort)) throw new Error("探测端口应为空或 1–65535 的整数");
+        const payload = { ...validatedDevice(draft), note: draft.note, probe_port: parseOptionalPort(draft.probePort) };
         return draft.id ? api.updateDevice(draft.id, payload) : api.createDevice({ ...payload, favorite: false });
       }, ({ device }) => {
         replaceDevices([device, ...state.savedDevices.filter((d) => d.id !== device.id)]);
@@ -451,6 +495,12 @@
       }, false, (message) => finishWake("error", message));
     }
 
+    async function importPairingPayload(raw) {
+      const profile = parsePairingPayload(raw);
+      if (profile) return saveRemoteServer(profile);
+      toast("无效的配对信息", "error");
+      return null;
+    }
     async function saveRemoteServer({ id, name, url, apiKey }) {
       let profile;
       try {
@@ -528,6 +578,10 @@
       },
       setDraft, selectDevice, selectLanDevice, newBlankDevice, saveCurrentDevice, renameDevice, deleteDevice,
       wakeCurrent, wakeDevice, refreshAll, refreshDeviceStatuses, cancelWakeProbe, scanLan, clearHistory,
+      createSchedule: (payload) => saveSchedule(null, payload),
+      updateSchedule: saveSchedule,
+      toggleSchedule: (id, enabled) => saveSchedule(id, { enabled }),
+      deleteSchedule, runSchedule, importPairingPayload,
       saveRemoteServer, deleteRemoteServer, selectRemoteServer, testRemoteServer,
       rotateApiKey, updatePassword, updateServerSettings, dismissToast: () => patch({ toast: null }),
     };

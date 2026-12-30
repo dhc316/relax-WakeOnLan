@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
+import qr from "../web/core/qr.js";
 import validators from "../web/core/validators.js";
 import { createApiClient } from "../web/core/api.js";
 import { createQuickWakeCore } from "../web/core/store.js";
@@ -16,13 +18,14 @@ const json = (data, status = 200) => Response.json(data, { status });
 const denied = () => json({ error: { code: "UNAUTHORIZED", message: "登录凭据无效" } }, 401);
 
 test("classic scripts and CommonJS expose the same controller surface without a bundler", async () => {
-  const context = vm.createContext({ URL, setTimeout, clearTimeout });
+  const context = vm.createContext({ URL, TextEncoder, setTimeout, clearTimeout });
   vm.runInContext("window = globalThis", context);
-  for (const name of ["validators", "api", "store"]) {
+  for (const name of ["validators", "qr", "api", "store"]) {
     const source = await readFile(new URL("../web/core/" + name + ".js", import.meta.url), "utf8");
     vm.runInContext(source, context, { filename: name + ".js" });
   }
   const browser = context.window;
+  assert.equal(browser.QuickWakeQr.toSvg("test"), qr.toSvg("test"));
   assert.equal(browser.QuickWakeValidators.normalizeMac("aabbccddeeff"), MAC);
   assert.equal(typeof browser.QuickWakeApi().getDevices, "function");
   assert.equal(globalThis.QuickWakeValidators, validators);
@@ -177,6 +180,7 @@ function fixture({ initialized = true, storage = memoryStorage() } = {}) {
       case "GET /api/auth/me": return json({ authenticated: true });
       case "GET /api/server/info": return json({ hostname: "local", api_key: "qw_local", ...defaults });
       case "GET /api/devices": return json({ devices: remote ? [{ ...device, id: "r1" }] : [] });
+      case "GET /api/schedules": return json({ schedules: [] });
       case "GET /api/lan/devices?refresh=false": return json({ devices: [], warning: null });
       case "GET /api/history?limit=50": return json({ history: remote ? [{ id: "old" }] : [] });
       case "POST /api/devices": return json({ device: { ...data, id: "d1" } }, 201);
@@ -223,7 +227,7 @@ test("first setup → save → wake → relay → restore → logout", async () 
   assert.equal(state().draftPort, 7);
   core.setDraft({ ...device, name: " PC ", mac: "aabb.ccdd.eeff" });
   const saved = await core.saveCurrentDevice();
-  assert.deepEqual(saved, { ...device, id: "d1" });
+  assert.deepEqual(saved, { ...device, probe_port: null, id: "d1" });
   assert.equal(state().selectedDeviceId, saved.id);
   assert.equal(state().draftMac, MAC);
   assert.equal(state().savedDevices.length, 1);
@@ -279,6 +283,160 @@ test("first setup → save → wake → relay → restore → logout", async () 
   assert.equal(state().draftMac, "");
   assert.deepEqual(state().savedDevices, []);
   assert.deepEqual(state().servers, [server]);
+});
+
+test("optional probe ports distinguish empty, valid and invalid without clamping", () => {
+  for (const raw of [null, undefined, "", "  "]) {
+    assert.equal(validators.parseOptionalPort(raw), null);
+    assert.equal(validators.isValidOptionalPort(raw), true);
+  }
+  for (const raw of [1, " 443 ", "65535"]) {
+    assert.equal(validators.parseOptionalPort(raw), Number(raw));
+    assert.equal(validators.isValidOptionalPort(raw), true);
+  }
+  for (const raw of [0, "65536", "1.5", -1, "1e2", false, [], NaN]) {
+    assert.ok(Number.isNaN(validators.parseOptionalPort(raw)));
+    assert.equal(validators.isValidOptionalPort(raw), false);
+  }
+});
+
+test("pairing URI and JSON round-trip reserved characters and reject invalid credentials", () => {
+  const { buildPairingUri, parsePairingPayload } = validators;
+  const input = { url: REMOTE, apiKey: "qw_+/%&=", name: "家庭 PC" };
+  const uri = buildPairingUri(input);
+  assert.equal(uri, "relaxwol://pair?url=https%3A%2F%2Fwol.example.com&key=qw_%2B%2F%25%26%3D&name=%E5%AE%B6%E5%BA%AD%20PC");
+  assert.deepEqual(parsePairingPayload(uri), input);
+  for (const field of ["key", "api_key"]) {
+    assert.deepEqual(parsePairingPayload(JSON.stringify({
+      url: input.url, [field]: input.apiKey, name: input.name,
+    })), input);
+  }
+  for (const patch of [
+    ...["ftp://host", "https://user@host", "https://@host", "https://host?", "http://host#x", "http:///"].map(url => ({ url })),
+    ...["", " ", "a\nb", "密钥", "a\x7f"].map(apiKey => ({ apiKey })),
+  ]) {
+    const invalid = { ...input, ...patch };
+    assert.throws(() => buildPairingUri(invalid));
+    assert.equal(parsePairingPayload(JSON.stringify({ url: invalid.url, key: invalid.apiKey })), null);
+  }
+  for (const bad of [null, "{", uri + "&key=x", uri + "#x", uri.replace("pair?", "other?"), uri + "%zz"]) {
+    assert.equal(parsePairingPayload(bad), null);
+  }
+});
+
+test("cron fields enforce bounds, ordered ranges and positive steps", () => {
+  for (const expr of ["* * * * *", "*/15 0,23 1-31/2 1,12 0-7", "59 23 31 12 7"]) {
+    assert.ok(validators.isValidCron(expr), expr);
+  }
+  for (const expr of ["* * * *", "* * * * * *", "60 * * * *", "* 24 * * *", "* * 0 * *",
+    "* * * 13 *", "* * * * 8", "*/0 * * * *", "2-1 * * * *", "1, * * * *", "2/3 * * * *"]) {
+    assert.equal(validators.isValidCron(expr), false, expr);
+  }
+});
+
+test("QR M byte capacities, finder patterns and reference matrices", () => {
+  // SHA-256 of row-major 0/1 strings checked against qrcode-terminal's
+  // independent byte encoder with masks 1, 0 and 0 respectively.
+  const vectors = {
+    1: "fe48bea0ca5d8d5a101dc0005756acfff3c8b99556d664914be4796b748e9c2c",
+    8: "30299613ddcb50f5151cd4eedee943edd2bf38881d70d368de4cf9a43dbca797",
+    10: "f673820bb5ccd3f0f6035d879c98fa30d6d1f03153cace0b9a23da4e0a681a53",
+  };
+  for (const [i, length] of [14, 26, 42, 62, 84, 106, 122, 152, 180, 213].entries()) {
+    const { version, size, modules } = qr.encode("x".repeat(length));
+    assert.equal(version, i + 1);
+    assert.equal(size, 17 + 4 * version);
+    assert.equal(modules.length, size);
+    assert.ok(modules.every(row => row.length === size && row.every(bit => typeof bit === "boolean")));
+    for (const [x, y] of [[0, 0], [0, size - 7], [size - 7, 0]]) {
+      for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) {
+        assert.equal(modules[y + r][x + c], Math.max(Math.abs(r - 3), Math.abs(c - 3)) !== 2);
+      }
+    }
+    if (vectors[version]) {
+      assert.equal(createHash("sha256").update(modules.flat().map(Number).join("")).digest("hex"), vectors[version]);
+    }
+  }
+  assert.equal(qr.encode("中".repeat(71)).version, 10);
+  assert.throws(() => qr.encode("中".repeat(71) + "!"), RangeError);
+});
+
+test("pairing QR serializes as a single path with no raw credentials", () => {
+  const uri = validators.buildPairingUri(profile);
+  const n = qr.encode(uri).size + 4;
+  const svg = qr.toSvg(uri);
+  assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + n + ' ' + n + '"'));
+  assert.equal(svg.match(/<path /g).length, 1);
+  assert.match(svg, /d="(?:M\d+ \d+h\d+v1H\d+z)+"\/><\/svg>$/);
+  assert.ok(!svg.includes(profile.apiKey));
+  assert.throws(() => qr.toSvg(uri, { dark: '"><script>' }));
+});
+
+test("device probe port persists, rejects invalid edits and clears with explicit null", async () => {
+  const { core, calls } = await signedIn();
+  core.setDraft({ ...device, probePort: "8443" });
+  const saved = await core.saveCurrentDevice();
+  assert.equal(saved.probe_port, 8443);
+  core.newBlankDevice();
+  assert.equal(core.getState().draftProbePort, "");
+  core.selectDevice(saved);
+  assert.equal(core.getState().draftProbePort, "8443");
+  const count = calls.length;
+  core.setDraft({ probePort: "65536" });
+  assert.equal(await core.saveCurrentDevice(), null);
+  assert.equal(calls.length, count);
+  core.setDraft({ probePort: "" });
+  assert.equal((await core.saveCurrentDevice()).probe_port, null);
+  assert.equal(calls.at(-1).data.probe_port, null);
+});
+
+test("import pairing saves a profile only on valid input", async () => {
+  const { core, create } = await signedIn();
+  const saved = await core.importPairingPayload(validators.buildPairingUri(profile));
+  assert.deepEqual(saved, { ...profile, url: REMOTE, id: saved.id });
+  assert.equal(await core.importPairingPayload("not a pairing"), null);
+  assert.equal(core.getState().toast.kind, "error");
+  assert.deepEqual(create().getState().servers, [saved]);
+});
+
+test("schedule CRUD, toggle and manual run use encoded ids and server results", async () => {
+  const { core, overrides, calls } = await signedIn();
+  const payload = { name: "Morning", device_id: null, mac: MAC, ip: device.ip, port: 9, cron: "30 8 * * 1-5", enabled: true };
+  const schedule = { ...payload, id: "a/b" };
+  const path = "/api/schedules/a%2Fb";
+  overrides.set("POST /api/schedules", () => json({ schedule }, 201));
+  assert.deepEqual(await core.createSchedule(payload), schedule);
+  assert.deepEqual(calls.at(-1).data, payload);
+  const edited = { ...schedule, name: "New" };
+  overrides.set("PUT " + path, () => json({ schedule: edited }));
+  await core.updateSchedule(schedule.id, { name: "New" });
+  assert.deepEqual(core.getState().schedules, [edited]);
+  const off = { ...edited, enabled: false };
+  overrides.set("PUT " + path, () => json({ schedule: off }));
+  await core.toggleSchedule(schedule.id, false);
+  assert.deepEqual(calls.at(-1).data, { enabled: false });
+  assert.deepEqual(core.getState().schedules, [off]);
+  const ran = { ...off, last_status: "ok" };
+  overrides.set("POST " + path + "/run", () => json({ ok: true, schedule: ran, packets_sent: 3 }));
+  assert.equal((await core.runSchedule(schedule.id)).packets_sent, 3);
+  assert.deepEqual(core.getState().schedules, [ran]);
+  overrides.set("DELETE " + path, () => json({ deleted: true, id: schedule.id }));
+  assert.equal(await core.deleteSchedule(schedule.id), true);
+  assert.deepEqual(core.getState().schedules, []);
+});
+
+test("schedule refresh supports older servers and does not swallow other errors", async () => {
+  const { core, overrides } = await signedIn();
+  overrides.set("GET /api/schedules", () => json({ schedules: [{ id: "s" }] }));
+  await core.refreshAll();
+  assert.deepEqual(core.getState().schedules, [{ id: "s" }]);
+  overrides.set("GET /api/schedules", () => json({}, 404));
+  await core.refreshAll();
+  assert.deepEqual(core.getState().schedules, []);
+  assert.equal(core.getState().toast, null);
+  overrides.set("GET /api/schedules", () => json({}, 500));
+  await core.refreshAll();
+  assert.equal(core.getState().toast.kind, "error");
 });
 
 test("LAN drafts, validation, device updates, rename and delete stay in sync", async () => {

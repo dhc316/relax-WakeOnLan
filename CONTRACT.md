@@ -518,3 +518,93 @@ Codex MUST run and pass these exact verification commands for its respective tas
     - `hostConfirmedOnline: Boolean` (`Bool`)
     - `refreshDeviceStatuses()` & automatic post-wake online polling (every 3s up to 45s for unicast IPs, cancelled on new wake / mode switch)!
 
+---
+
+## 9. v1.2.0 Contract Extensions (QR Pairing, Android Widget/Tile, CI/CD + Multi-Arch Docker, Release Signing, LAN Reachability & Probe Port, Schedules, MIT License)
+
+### 9.1 Per-Device Custom `probe_port` & LAN Reachability (`server/models.py`, `server/storage.py`, `server/probe.py`, `server/scanner.py`, `server/app.py`)
+- **Device `probe_port`**:
+  - SQLite `devices` table auto-migrates on startup: if `probe_port` column does not exist (`PRAGMA table_info(devices)`), run `ALTER TABLE devices ADD COLUMN probe_port INTEGER`.
+  - `DeviceCreate`: adds `probe_port: Port | None = None`.
+  - `DeviceUpdate`: adds `probe_port: Port | None = None`. Explicit `null` MUST be allowed ONLY for `probe_port` (so users can clear a custom port back to auto-probe); other fields continue rejecting explicit `null`.
+  - `Device` response dict includes `"probe_port": int | null`.
+  - `probe.probe_devices(devices, ...)`: if a device defines `probe_port` (non-null `1..65535`), probe `[device["probe_port"]]` first (specifically `ports=[device["probe_port"], *DEFAULT_PROBE_PORTS]`).
+- **LAN Scan Reachability Distinction**:
+  - `parse_ip_neigh` captures ARP neighbor state (`REACHABLE` -> `arp_state="reachable"`, `STALE`/`DELAY`/`PROBE`/`PERMANENT` -> `arp_state="stale"`). Windows `arp -a` and `/proc/net/arp` set `arp_state="arp_cache"`.
+  - Each LAN device entry in `GET /api/lan/devices` and `POST /api/lan/scan` adds:
+    - `"reachability": "confirmed" | "arp_cache"`
+    - `"arp_state": "reachable" | "stale" | "arp_cache"`
+    - Keep `"online": true` for backward compatibility with v1.0/v1.1 clients and tests.
+  - When `refresh=True`, after reading neighbors, run a bounded concurrent TCP reachability probe (`timeout=0.35`, overall cap `<= 1.0s`, up to 64 neighbors) via `probe.probe_host`: if `arp_state == "reachable"` OR `probe_host` returns `online: true`, set `reachability = "confirmed"`, otherwise `"arp_cache"`. When `refresh=False`, `arp_state == "reachable"` -> `"confirmed"`, else `"arp_cache"` (no extra network probe).
+
+### 9.2 Server-Side Scheduled Wake / Cron (`server/scheduler.py`, `server/storage.py`, `server/models.py`, `server/app.py`)
+- Pure-stdlib 5-field cron parser (`minute hour day_of_month month day_of_week`) supporting `*`, `*/step`, `a-b`, `a-b/step`, comma lists, and `dow` `0` or `7` = Sunday (POSIX Sunday=0..Saturday=6). Reject invalid expressions with `ValueError` (HTTP `422` via FastAPI validation).
+- SQLite `schedules` table:
+  ```sql
+  CREATE TABLE IF NOT EXISTS schedules (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      device_id TEXT,
+      mac TEXT NOT NULL,
+      ip TEXT NOT NULL,
+      port INTEGER NOT NULL,
+      cron TEXT NOT NULL,
+      enabled INTEGER NOT NULL,
+      last_run_at TEXT,
+      last_status TEXT,
+      last_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+  );
+  ```
+- `Schedule` response object:
+  ```json
+  {
+    "id": "uuid",
+    "name": "工作日早上开机",
+    "device_id": "uuid | null",
+    "mac": "AA:BB:CC:DD:EE:FF",
+    "ip": "192.168.1.100",
+    "port": 9,
+    "cron": "30 8 * * 1-5",
+    "enabled": true,
+    "next_run_at": "ISO8601 | null",
+    "last_run_at": "ISO8601 | null",
+    "last_status": "ok | error | null",
+    "last_message": "string | null",
+    "created_at": "ISO8601",
+    "updated_at": "ISO8601"
+  }
+  ```
+- Endpoints (all Authenticated under `/api`):
+  - `GET /api/schedules` -> `200`: `{"schedules": [Schedule, ...]}`
+  - `POST /api/schedules` -> `201`: `{"schedule": Schedule}`
+  - `PUT /api/schedules/{schedule_id}` -> `200`: `{"schedule": Schedule}` (`404 NOT_FOUND` if missing)
+  - `DELETE /api/schedules/{schedule_id}` -> `200`: `{"deleted": true, "id": "uuid"}` (`404 NOT_FOUND` if missing)
+  - `POST /api/schedules/{schedule_id}/run` -> `200`: executes immediate wake, records wake history, updates `last_run_at`/`last_status`/`last_message`, returns `{"ok": true, "schedule": Schedule, "packets_sent": int}`
+- Background `WakeScheduler` started/stopped in FastAPI `lifespan` (ticks every 15s, deduplicates per `(schedule_id, YYYY-MM-DD HH:MM)` minute bucket in local timezone so it fires at most once per scheduled minute).
+- Bump `server/__init__.py` `__version__ = "1.2.0"`.
+
+### 9.3 QR Pairing Payload & Zero-Dep QR Generator (`web/core/qr.js`, `web/core/validators.js`, `android/.../core/PairingParser.kt`, `ios/.../Core/`)
+- Canonical pairing URI format:
+  `relaxwol://pair?url=<percent-encoded-base-url>&key=<percent-encoded-api-key>&name=<percent-encoded-name>`
+- Parser also accepts JSON payload `{"url": "http://...", "api_key": "qw_...", "name": "..."}` (or `"key"` alias).
+- Validation: `url` must be valid `http://` or `https://` without credentials/query/fragment; `key` must be non-empty printable ASCII.
+- `web/core/qr.js`: zero-dependency pure-JS QR Code encoder (`window.QuickWakeQr` / CommonJS) supporting Byte mode Versions 1–10 with Error Correction Level M, returning `{ size, modules }` and `toSvg(text, { margin, dark, light }) -> string`.
+- `web/core/store.js`: adds `draftProbePort`, `schedules`, `createSchedule`, `updateSchedule`, `toggleSchedule`, `deleteSchedule`, `runSchedule`, `importPairingPayload(raw)`.
+
+### 9.4 Android AppWidget, Quick Settings Tile & Release Signing (`android/.../core/`, `deploy/build-android.ps1`)
+- `PairingParser.kt`: parses `relaxwol://pair?...` and JSON pairing payloads into `PairingPayload(baseUrl, apiKey, name)`.
+- `WakeExecutor.kt`: shared coroutine helper that wakes a `SavedDevice` (either direct WoL via `WolSender` or remote via `ServerApiClient` using the matching `ServerProfile`), updates `LocalStorage` history, and returns `Result<String>`.
+- `QuickWakeWidgetProvider.kt`: `AppWidgetProvider` with `ACTION_WIDGET_WAKE = "com.quickwake.app.ACTION_WIDGET_WAKE"`, uses `R.layout.widget_quick_wake`, `R.id.widget_title`, `R.id.widget_subtitle`, `R.id.widget_status`, `R.id.widget_wake_btn`; displays the pinned device (`pinnedWidgetDeviceId`, falling back to favorite or first saved/server device) and wakes it in one tap via `goAsync()`.
+- `QuickWakeTileService.kt`: `TileService` (`@RequiresApi(Build.VERSION_CODES.N)`) displaying target device name on Quick Settings tile and triggering `WakeExecutor` on click.
+- `AppViewModel.kt`: adds `updateDraftProbePort`, `importPairingPayload(raw: String): Boolean`, `pinDeviceForQuickAction(deviceId: String?)`, `createSchedule`, `toggleSchedule`, `deleteSchedule`, `runSchedule`; uses `device.probePort` when probing in `DIRECT` mode.
+- `deploy/build-android.ps1`: supports `-Tasks` as before and optional `-GenerateKeystore` helper; Release signing reads `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` env vars in `android/app/build.gradle.kts`.
+
+### 9.5 CI/CD, Multi-Arch Docker & iOS Entitlements (`.github/workflows/`, `deploy/`, `ios/`)
+- `.github/workflows/ci.yml`: runs Python `unittest`, Node `test_web_core.mjs`, Android `testDebugUnitTest` + `assembleDebug`, and Docker build check on push/PR.
+- `.github/workflows/release.yml`: on tag `v*` (or manual dispatch), builds & pushes multi-arch (`linux/amd64,linux/arm64`) image to `ghcr.io/${{ github.repository_owner }}/relax-wakeonlan`, builds Windows zip + Linux/Docker tarball + Android APK (signed Release when keystore secrets exist, else Debug), computes `SHA256SUMS.txt`, and publishes GitHub Release.
+- `deploy/Dockerfile`: multi-arch safe `python:3.12-slim` with OCI source label and `HEALTHCHECK`.
+- `ios/QuickWake/QuickWake.entitlements`: `com.apple.developer.networking.multicast = true`, referenced in `ios/QuickWake/project.yml`.
+
+

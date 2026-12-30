@@ -5,8 +5,10 @@ import re
 import socket
 import subprocess
 from ipaddress import IPv4Address, IPv4Network
+from itertools import islice
 from pathlib import Path
 
+from . import probe
 from .models import normalize_mac, now_iso
 
 _PRIVATE = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
@@ -21,7 +23,7 @@ def _neighbor(ip: str, mac: str, interface: str) -> dict | None:
     if (address.is_loopback or address.is_multicast or address.is_unspecified
             or address.is_reserved or mac == "00:00:00:00:00:00" or int(mac[:2], 16) & 1):
         return None
-    return {"ip": str(address), "mac": mac, "interface": interface}
+    return {"ip": str(address), "mac": mac, "interface": interface, "arp_state": "arp_cache"}
 
 
 def parse_windows_arp(text: str) -> list[dict]:
@@ -66,6 +68,7 @@ def parse_ip_neigh(text: str) -> list[dict]:
         except (ValueError, IndexError):
             continue
         if row := _neighbor(fields[0], mac, interface):
+            row["arp_state"] = "reachable" if "REACHABLE" in fields else "stale"
             rows.append(row)
     return rows
 
@@ -110,6 +113,20 @@ async def _refresh(local_ip: str):
         await asyncio.sleep(0.25)
 
 
+async def _confirm_neighbors(rows: list[dict]):
+    async def check(row: dict):
+        result = await probe.probe_host(row["ip"], timeout=0.35)
+        if result["online"]:
+            row["reachability"] = "confirmed"
+
+    candidates = (row for row in rows if row["arp_state"] != "reachable")
+    checks = (check(row) for row in islice(candidates, 64))
+    try:
+        await asyncio.wait_for(asyncio.gather(*checks, return_exceptions=True), timeout=1.0)
+    except TimeoutError:
+        pass  # Completed confirmations survive cancellation of the remaining probes.
+
+
 async def scan_lan(platform: str, lan_ips: list[str], devices: list[dict],
                    refresh: bool = False) -> dict:
     warnings = []
@@ -130,9 +147,17 @@ async def scan_lan(platform: str, lan_ips: list[str], devices: list[dict],
     unique = {}
     for row in neighbors:
         mac = row["mac"]
+        state = row.get("arp_state", "arp_cache")
+        if (row["ip"], mac) in unique and state != "reachable":
+            continue
         unique[row["ip"], mac] = {
             **row, "hostname": "", "online": True, "source": "arp",
+            "arp_state": state,
+            "reachability": "confirmed" if state == "reachable" else "arp_cache",
             "last_seen": scanned_at, "saved_device_id": saved.get(mac),
         }
-    return {"devices": list(unique.values()), "scanned_at": scanned_at,
+    rows = list(unique.values())
+    if refresh and rows:
+        await _confirm_neighbors(rows)
+    return {"devices": rows, "scanned_at": scanned_at,
             "warning": " ".join(warnings) or None}

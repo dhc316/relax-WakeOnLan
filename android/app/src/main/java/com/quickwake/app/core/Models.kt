@@ -13,7 +13,8 @@ data class SavedDevice(
     val note: String = "",
     val favorite: Boolean = false,
     val lastWokenAt: Long? = null,
-    val source: String = "local" // "local" or "server"
+    val source: String = "local", // "local" or "server"
+    val probePort: Int? = null
 )
 
 data class ServerProfile(
@@ -31,8 +32,27 @@ data class OnlineLanDevice(
     val hostname: String,
     val online: Boolean = true,
     val lastSeen: String = "",
-    val savedDeviceId: String? = null
+    val savedDeviceId: String? = null,
+    val reachability: String = "arp_cache",
+    val arpState: String = "arp_cache"
 )
+
+data class WakeSchedule(
+    val id: String,
+    val name: String,
+    val deviceId: String?,
+    val mac: String,
+    val ip: String,
+    val port: Int,
+    val cron: String,
+    val enabled: Boolean,
+    val nextRunAt: String? = null,
+    val lastRunAt: String? = null,
+    val lastStatus: String? = null,
+    val lastMessage: String? = null
+)
+
+data class QuickWakeTarget(val device: SavedDevice, val mode: WakeMode, val server: ServerProfile?)
 
 data class WakeHistoryItem(
     val id: String,
@@ -80,7 +100,10 @@ data class AppUiState(
     val lanWarning: String? = null,
     val deviceStatuses: Map<String, Boolean> = emptyMap(),
     val isWaitingOnline: Boolean = false,
-    val hostConfirmedOnline: Boolean = false
+    val hostConfirmedOnline: Boolean = false,
+    val draftProbePort: String = "",
+    val schedules: List<WakeSchedule> = emptyList(),
+    val pinnedWidgetDeviceId: String? = null
 ) {
     val activeServer: ServerProfile?
         get() = servers.firstOrNull { it.id == activeServerId } ?: servers.firstOrNull()
