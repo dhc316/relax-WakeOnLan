@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 LABEL org.opencontainers.image.title="Relax WakeOnLan" \
       org.opencontainers.image.source="https://github.com/dhc316/relax-WakeOnLan" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="CC-BY-NC-SA-4.0"
 ENV WOL_PLATFORM=docker WOL_DATA_DIR=/data PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends iproute2 \

@@ -14,7 +14,7 @@
 [![Android](https://img.shields.io/badge/Android-Jetpack%20Compose-5B8C83?style=flat-square)](#android-客户端)
 [![iOS](https://img.shields.io/badge/iOS-SwiftUI%20(未验证)-9D9BCC?style=flat-square)](#ios-客户端)
 [![i18n](https://img.shields.io/badge/Language-中文%20%2F%20English-526BC0?style=flat-square)](#核心功能亮点)
-[![License](https://img.shields.io/badge/License-MIT-5B8C83?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-5B8C83?style=flat-square)](LICENSE)
 
 </div>
 
@@ -226,6 +226,6 @@ node --test tests/test_web_core.mjs
 
 ## 开源协议与支持
 
-- 本项目基于 [MIT License](LICENSE) 开源。
+- 本项目基于 [CC BY-NC-SA 4.0](LICENSE)（署名-非商业性使用-相同方式共享 4.0 国际）协议开源。
 - 遇到任何 Bug、功能建议或 iOS 测试反馈，欢迎随时提交 [GitHub Issue](https://github.com/dhc316/relax-WakeOnLan/issues) 或 Pull Request！
 - 如果 **Relax WakeOnLan** 让你的远程开机更省心，**非常感谢点一颗 Star ⭐ 支持！**

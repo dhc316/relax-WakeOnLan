@@ -14,7 +14,7 @@
 [![Android](https://img.shields.io/badge/Android-Jetpack%20Compose-5B8C83?style=flat-square)](#android-client)
 [![iOS](https://img.shields.io/badge/iOS-SwiftUI%20(Untested)-9D9BCC?style=flat-square)](#ios-client)
 [![i18n](https://img.shields.io/badge/Language-English%20%2F%20中文-526BC0?style=flat-square)](#key-features)
-[![License](https://img.shields.io/badge/License-MIT-5B8C83?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-5B8C83?style=flat-square)](LICENSE)
 
 </div>
 
@@ -225,6 +225,6 @@ node --test tests/test_web_core.mjs
 
 ## License & Support
 
-- Released under the [MIT License](LICENSE).
+- Licensed under [CC BY-NC-SA 4.0](LICENSE) (Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International).
 - Found an issue, want to share router/NIC compatibility tips, or willing to help test the iOS build? Please open an [Issue](https://github.com/dhc316/relax-WakeOnLan/issues) or submit a PR!
 - If **Relax WakeOnLan** is useful to you, **thank you for giving it a Star ⭐!**

@@ -520,7 +520,7 @@ Codex MUST run and pass these exact verification commands for its respective tas
 
 ---
 
-## 9. v1.2.0 Contract Extensions (QR Pairing, Android Widget/Tile, CI/CD + Multi-Arch Docker, Release Signing, LAN Reachability & Probe Port, Schedules, MIT License)
+## 9. v1.2.0 Contract Extensions (QR Pairing, Android Widget/Tile, CI/CD + Multi-Arch Docker, Release Signing, LAN Reachability & Probe Port, Schedules, CC BY-NC-SA 4.0 License)
 
 ### 9.1 Per-Device Custom `probe_port` & LAN Reachability (`server/models.py`, `server/storage.py`, `server/probe.py`, `server/scanner.py`, `server/app.py`)
 - **Device `probe_port`**:
